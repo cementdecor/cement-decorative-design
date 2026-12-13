@@ -3,6 +3,24 @@ import { NextResponse, type NextRequest } from "next/server";
 import { verifyAdminAccess } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 
+const SESSION_ROUTE_PREFIXES = [
+  "/admin",
+  "/api/admin",
+  "/favorites",
+  "/login",
+  "/auth/callback",
+] as const;
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function requiresSessionMiddleware(pathname: string): boolean {
+  return SESSION_ROUTE_PREFIXES.some((prefix) =>
+    matchesPrefix(pathname, prefix)
+  );
+}
+
 function copyRefreshedCookies(source: NextResponse, target: NextResponse) {
   source.cookies.getAll().forEach((cookie) => {
     target.cookies.set(cookie);
@@ -10,13 +28,19 @@ function copyRefreshedCookies(source: NextResponse, target: NextResponse) {
 }
 
 export async function middleware(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+
+  // Skip all auth/session checks on public read-only routes (/, /category/*, /design/*, /contact, etc.).
+  if (!requiresSessionMiddleware(pathname)) {
+    return NextResponse.next();
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
 
-  const { pathname, search } = request.nextUrl;
-  const isAdminApi = pathname === "/api/admin" || pathname.startsWith("/api/admin/");
-  const isAdminPage = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isAdminApi = matchesPrefix(pathname, "/api/admin");
+  const isAdminPage = matchesPrefix(pathname, "/admin");
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -43,7 +67,9 @@ export async function middleware(request: NextRequest) {
         return request.cookies.getAll();
       },
       setAll(cookiesToSet) {
-        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+        cookiesToSet.forEach(({ name, value }) =>
+          request.cookies.set(name, value)
+        );
         supabaseResponse = NextResponse.next({
           request,
         });
@@ -85,7 +111,7 @@ export async function middleware(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // Refresh expired sessions via cookies without hitting Auth server when anonymous.
+  // Refresh session claims only on /favorites, /login, and /auth/callback.
   await supabase.auth.getClaims();
 
   return supabaseResponse;
@@ -93,6 +119,15 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff|woff2|css|js|map)$).*)",
+    "/admin",
+    "/admin/:path*",
+    "/api/admin",
+    "/api/admin/:path*",
+    "/favorites",
+    "/favorites/:path*",
+    "/login",
+    "/login/:path*",
+    "/auth/callback",
+    "/auth/callback/:path*",
   ],
 };

@@ -39,7 +39,21 @@ export function Header() {
 
   useEffect(() => {
     setMenuOpen(false);
+    if (pathname === "/") {
+      const urlQuery =
+        new URLSearchParams(window.location.search).get("q") ?? "";
+      setQuery(urlQuery);
+    }
   }, [pathname]);
+
+  useEffect(() => {
+    function onSearchSync(event: Event) {
+      const nextValue = (event as CustomEvent<string>).detail ?? "";
+      setQuery(nextValue);
+    }
+    window.addEventListener("cdd:search-sync", onSearchSync);
+    return () => window.removeEventListener("cdd:search-sync", onSearchSync);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -138,7 +152,9 @@ export function Header() {
     e.preventDefault();
     const trimmed = query.trim();
     if (pathname === "/") {
-      window.dispatchEvent(new CustomEvent("cdd:search", { detail: trimmed }));
+      window.dispatchEvent(
+        new CustomEvent("cdd:search-submit", { detail: trimmed })
+      );
       return;
     }
     router.push(trimmed ? `/?q=${encodeURIComponent(trimmed)}` : "/");
@@ -207,6 +223,14 @@ export function Header() {
           <nav aria-label="Main" className="ml-auto flex shrink-0 items-center gap-0.5">
             <Link
               href="/"
+              onClick={() => {
+                if (pathname === "/" && query) {
+                  setQuery("");
+                  window.dispatchEvent(
+                    new CustomEvent("cdd:search-submit", { detail: "" })
+                  );
+                }
+              }}
               className={`inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full px-2 text-sm font-medium transition lg:px-3 ${
                 isHome
                   ? "bg-accent text-foreground"

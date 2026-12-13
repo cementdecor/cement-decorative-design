@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAX_CATEGORY_NAME_LENGTH,
@@ -16,6 +16,7 @@ import {
   CloudinaryConfigError,
   deleteCloudinaryImage,
 } from "@/lib/cloudinary.server";
+import { CATALOG_CACHE_TAG } from "@/lib/feed";
 import { verifyAdminAccess } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 import { createClient } from "@/lib/supabase/server";
@@ -86,6 +87,7 @@ async function requireAdminAction(): Promise<
 }
 
 function revalidateCatalogPaths(designId?: string) {
+  revalidateTag(CATALOG_CACHE_TAG, "max");
   revalidatePath("/admin");
   revalidatePath("/");
   revalidatePath("/category/[slug]", "page");
@@ -600,6 +602,7 @@ export async function saveBeforeAfterAction(
     }
   }
 
+  revalidateTag(CATALOG_CACHE_TAG, "max");
   revalidatePath("/admin");
   revalidatePath("/");
   return { ok: true };
@@ -659,6 +662,7 @@ export async function clearBeforeAfterAction(): Promise<AdminActionResult> {
     };
   }
 
+  revalidateTag(CATALOG_CACHE_TAG, "max");
   revalidatePath("/admin");
   revalidatePath("/");
   return { ok: true };
