@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, Loader2, SearchX, X } from "lucide-react";
+import { DesignCard } from "@/components/DesignCard";
+import { DetailModal } from "@/components/DetailModal";
 import type { FeedImageItem, FeedPage } from "@/lib/feed";
 
 const SEARCH_DEBOUNCE_MS = 320;
@@ -60,6 +62,9 @@ export function GalleryFeed({
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedDesign, setSelectedDesign] = useState<FeedImageItem | null>(
+    null
+  );
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -187,6 +192,7 @@ export function GalleryFeed({
 
     function onPopState() {
       const nextQ = new URLSearchParams(window.location.search).get("q")?.trim() ?? "";
+      if (nextQ === activeQueryRef.current) return;
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
@@ -383,60 +389,12 @@ export function GalleryFeed({
               className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4"
             >
               {batch.map((item) => (
-                <article
+                <DesignCard
                   key={item.id}
-                  className="group mb-5 break-inside-avoid sm:mb-6"
-                >
-                  <div
-                    className="relative w-full overflow-hidden rounded-xl bg-muted"
-                    style={{ aspectRatio: `${item.width} / ${item.height}` }}
-                  >
-                    {item.thumbUrl ? (
-                      <img
-                        src={item.thumbUrl}
-                        alt={
-                          item.title || `${item.categoryName} decorative cement design`
-                        }
-                        width={item.width}
-                        height={item.height}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#efefef] to-[#e3e1dc] p-4 text-center text-xs text-muted-foreground">
-                        Preview unavailable
-                      </div>
-                    )}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-black/[0.05]"
-                    />
-                  </div>
-
-                  <div className="px-1 pt-2.5 pb-1">
-                    <h3 className="font-sans text-sm leading-snug font-semibold tracking-normal text-foreground">
-                      {item.title || "Untitled design"}
-                    </h3>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                      {!categorySlug && item.categorySlug ? (
-                        <Link
-                          href={`/category/${item.categorySlug}`}
-                          className="transition hover:text-foreground"
-                        >
-                          {item.categoryName}
-                        </Link>
-                      ) : (
-                        <span>{item.categoryName}</span>
-                      )}
-                      {item.tags.length > 0 && (
-                        <span className="truncate text-[11px] text-muted-foreground/80">
-                          · {item.tags.slice(0, 3).map((tag) => `#${tag}`).join(" ")}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </article>
+                  item={item}
+                  hideCategoryLink={Boolean(categorySlug)}
+                  onSelect={setSelectedDesign}
+                />
               ))}
             </div>
           ))}
@@ -492,6 +450,12 @@ export function GalleryFeed({
           Showing all {totalLoaded} design{totalLoaded === 1 ? "" : "s"}
         </p>
       )}
+
+      <DetailModal
+        design={selectedDesign}
+        onClose={() => setSelectedDesign(null)}
+        onSelectDesign={setSelectedDesign}
+      />
     </div>
   );
 }

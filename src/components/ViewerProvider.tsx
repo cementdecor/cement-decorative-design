@@ -1,0 +1,355 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useRouter } from "next/navigation";
+import { toggleFavoriteAction } from "@/app/actions/interactions";
+import { AuthModal } from "@/components/AuthModal";
+import { FeedbackModal } from "@/components/FeedbackModal";
+import { SITE_CONFIG } from "@/lib/config";
+import { getSanitizedDisplayName } from "@/lib/supabase/auth";
+import { createClient } from "@/lib/supabase/client";
+
+export interface ViewerUser {
+  id: string;
+  displayName: string;
+  isAdmin: boolean;
+}
+
+export interface AuthModalOptions {
+  title?: string;
+  description?: string;
+  nextPath?: string;
+}
+
+interface ViewerContextValue {
+  user: ViewerUser | null;
+  authLoaded: boolean;
+  favoriteIds: Set<string>;
+  isFavorited: (imageId: string) => boolean;
+  toggleFavorite: (imageId: string, nextPath?: string) => Promise<boolean>;
+  openAuthModal: (options?: AuthModalOptions) => void;
+  closeAuthModal: () => void;
+  openFeedbackModal: () => void;
+  signOut: () => Promise<void>;
+}
+
+const ViewerContext = createContext<ViewerContextValue | null>(null);
+
+function isSupabaseConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
+}
+
+export function ViewerProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const [user, setUser] = useState<ViewerUser | null>(null);
+  const [authLoaded, setAuthLoaded] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set());
+  const [authModalState, setAuthModalState] = useState<
+    (AuthModalOptions & { open: boolean })
+  >({ open: false });
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [toastError, setToastError] = useState<string | null>(null);
+
+  const pendingFavoritesRef = useRef<Set<string>>(new Set());
+  const favoriteIdsRef = useRef<Set<string>>(favoriteIds);
+  favoriteIdsRef.current = favoriteIds;
+
+  const userRef = useRef<ViewerUser | null>(user);
+  userRef.current = user;
+
+  useEffect(() => {
+    if (!toastError) return;
+    const timer = setTimeout(() => setToastError(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toastError]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) {
+      setAuthLoaded(true);
+      return;
+    }
+
+    const supabase = createClient();
+    let active = true;
+
+    async function loadUserFavorites(userId: string) {
+      const { data, error } = await supabase
+        .from("favorites")
+        .select("image_id")
+        .eq("user_id", userId)
+        .limit(500);
+
+      if (!active || error) return;
+      setFavoriteIds(new Set((data ?? []).map((row) => row.image_id)));
+    }
+
+    async function syncUser(
+      authUser: { id: string; user_metadata?: Record<string, unknown> } | null
+    ) {
+      if (!active) return;
+
+      if (!authUser) {
+        setUser(null);
+        setFavoriteIds(new Set());
+        setAuthLoaded(true);
+        return;
+      }
+
+      const fallbackName = getSanitizedDisplayName(
+        authUser.user_metadata?.full_name
+      );
+
+      setUser((prev) =>
+        prev?.id === authUser.id
+          ? prev
+          : { id: authUser.id, displayName: fallbackName, isAdmin: false }
+      );
+      setAuthModalState((prev) => (prev.open ? { open: false } : prev));
+
+      const [{ data: profile }] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("display_name, role")
+          .eq("id", authUser.id)
+          .maybeSingle(),
+        loadUserFavorites(authUser.id),
+      ]);
+
+      if (!active) return;
+      setUser({
+        id: authUser.id,
+        displayName: getSanitizedDisplayName(
+          profile?.display_name ?? fallbackName
+        ),
+        isAdmin: profile?.role === "admin",
+      });
+      setAuthLoaded(true);
+
+      // Re-open feedback modal automatically after returning from OAuth ?feedback=1 flow.
+      if (typeof window !== "undefined") {
+        const currentUrl = new URL(window.location.href);
+        if (currentUrl.searchParams.get("feedback") === "1") {
+          currentUrl.searchParams.delete("feedback");
+          window.history.replaceState(
+            {},
+            "",
+            `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
+          );
+          setFeedbackOpen(true);
+        }
+      }
+    }
+
+    supabase.auth.getUser().then(({ data }) => {
+      void syncUser(data.user ?? null);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      void syncUser(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const openAuthModal = useCallback((options: AuthModalOptions = {}) => {
+    setAuthModalState({ ...options, open: true });
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalState({ open: false });
+  }, []);
+
+  const openFeedbackModal = useCallback(() => {
+    if (!userRef.current) {
+      let nextPath = "/";
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        url.searchParams.set("feedback", "1");
+        nextPath = `${url.pathname}${url.search}${url.hash}`;
+      }
+      setAuthModalState({
+        open: true,
+        title: "Sign in to send feedback",
+        description: `Sign in with Google to send private feedback to ${SITE_CONFIG.studioName}. Your email is never shown publicly.`,
+        nextPath,
+      });
+      return;
+    }
+
+    setFeedbackOpen(true);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    if (!isSupabaseConfigured()) return;
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    setUser(null);
+    setFavoriteIds(new Set());
+    setFeedbackOpen(false);
+    router.refresh();
+  }, [router]);
+
+  const isFavorited = useCallback(
+    (imageId: string) => favoriteIds.has(imageId),
+    [favoriteIds]
+  );
+
+  const toggleFavorite = useCallback(
+    async (imageId: string, nextPath?: string): Promise<boolean> => {
+      if (!userRef.current) {
+        openAuthModal({
+          title: "Sign in to save favorites",
+          description: `Sign in with Google to save your favorite ${SITE_CONFIG.studioName} designs and sync them across devices.`,
+          nextPath,
+        });
+        return false;
+      }
+
+      if (pendingFavoritesRef.current.has(imageId)) {
+        return false;
+      }
+
+      const wasFavorited = favoriteIdsRef.current.has(imageId);
+      const desiredState = !wasFavorited;
+
+      pendingFavoritesRef.current.add(imageId);
+      setFavoriteIds((prev) => {
+        const next = new Set(prev);
+        if (desiredState) next.add(imageId);
+        else next.delete(imageId);
+        return next;
+      });
+
+      try {
+        const result = await toggleFavoriteAction(imageId, desiredState);
+        if (!result.ok) {
+          setFavoriteIds((prev) => {
+            const reverted = new Set(prev);
+            if (wasFavorited) reverted.add(imageId);
+            else reverted.delete(imageId);
+            return reverted;
+          });
+
+          if (result.unauthenticated) {
+            setUser(null);
+            setFavoriteIds(new Set());
+            openAuthModal({
+              title: "Sign in to save favorites",
+              description: result.error,
+              nextPath,
+            });
+          } else {
+            setToastError(result.error);
+          }
+          return false;
+        }
+
+        setFavoriteIds((prev) => {
+          const synced = new Set(prev);
+          if (result.favorited) synced.add(imageId);
+          else synced.delete(imageId);
+          return synced;
+        });
+
+        return true;
+      } catch {
+        setFavoriteIds((prev) => {
+          const reverted = new Set(prev);
+          if (wasFavorited) reverted.add(imageId);
+          else reverted.delete(imageId);
+          return reverted;
+        });
+        setToastError("Could not update favorite right now.");
+        return false;
+      } finally {
+        pendingFavoritesRef.current.delete(imageId);
+      }
+    },
+    [openAuthModal]
+  );
+
+  const value = useMemo<ViewerContextValue>(
+    () => ({
+      user,
+      authLoaded,
+      favoriteIds,
+      isFavorited,
+      toggleFavorite,
+      openAuthModal,
+      closeAuthModal,
+      openFeedbackModal,
+      signOut,
+    }),
+    [
+      user,
+      authLoaded,
+      favoriteIds,
+      isFavorited,
+      toggleFavorite,
+      openAuthModal,
+      closeAuthModal,
+      openFeedbackModal,
+      signOut,
+    ]
+  );
+
+  return (
+    <ViewerContext.Provider value={value}>
+      {children}
+
+      <AuthModal
+        open={authModalState.open}
+        onClose={closeAuthModal}
+        title={authModalState.title}
+        description={authModalState.description}
+        nextPath={authModalState.nextPath}
+      />
+
+      <FeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        onRequireAuth={() =>
+          openAuthModal({
+            title: "Sign in to send feedback",
+            description: `Sign in with Google to send private feedback to ${SITE_CONFIG.studioName}.`,
+          })
+        }
+      />
+
+      {toastError && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 z-[70] -translate-x-1/2 rounded-full border border-destructive/30 bg-card px-4 py-2 text-xs font-medium text-destructive shadow-soft"
+        >
+          {toastError}
+        </div>
+      )}
+    </ViewerContext.Provider>
+  );
+}
+
+export function useViewer(): ViewerContextValue {
+  const ctx = useContext(ViewerContext);
+  if (!ctx) {
+    throw new Error("useViewer must be used within a ViewerProvider.");
+  }
+  return ctx;
+}

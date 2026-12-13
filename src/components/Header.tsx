@@ -15,30 +15,55 @@ import {
   User,
   X,
 } from "lucide-react";
-import { AboutDialog } from "@/components/AboutDialog";
-import { AuthModal } from "@/components/AuthModal";
+import { AboutOverlay } from "@/components/AboutOverlay";
+import { useViewer } from "@/components/ViewerProvider";
 import { SITE_CONFIG } from "@/lib/config";
-import { getSanitizedDisplayName } from "@/lib/supabase/auth";
-import { createClient } from "@/lib/supabase/client";
 
-interface HeaderUser {
-  id: string;
-  displayName: string;
-  isAdmin: boolean;
+interface HeaderProps {
+  categories?: readonly { name: string; slug: string }[];
 }
 
-export function Header() {
+export function Header({ categories }: HeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { user, openAuthModal, signOut } = useViewer();
   const [query, setQuery] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
+  const [headerHeight, setHeaderHeight] = useState(65);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [user, setUser] = useState<HeaderUser | null>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+
+    const updateHeight = () => {
+      const rect = el.getBoundingClientRect();
+      setHeaderHeight(Math.max(0, rect.bottom));
+    };
+
+    updateHeight();
+    window.addEventListener("scroll", updateHeight, { passive: true });
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateHeight);
+      return () => {
+        window.removeEventListener("scroll", updateHeight);
+        window.removeEventListener("resize", updateHeight);
+      };
+    }
+
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(el);
+    return () => {
+      window.removeEventListener("scroll", updateHeight);
+      observer.disconnect();
+    };
+  }, [aboutOpen]);
+
+  useEffect(() => {
     setMenuOpen(false);
+    setAboutOpen(false);
     if (pathname === "/") {
       const urlQuery =
         new URLSearchParams(window.location.search).get("q") ?? "";
@@ -73,72 +98,39 @@ export function Header() {
     };
   }, [menuOpen]);
 
-  useEffect(() => {
-    if (
-      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-    ) {
-      return;
-    }
-
-    const supabase = createClient();
-    let active = true;
-
-    async function syncUser(
-      authUser: { id: string; user_metadata?: Record<string, unknown> } | null
-    ) {
-      if (!active) return;
-      if (!authUser) {
-        setUser(null);
-        return;
-      }
-
-      const fallbackName = getSanitizedDisplayName(authUser.user_metadata?.full_name);
-      setUser((prev) =>
-        prev?.id === authUser.id
-          ? prev
-          : { id: authUser.id, displayName: fallbackName, isAdmin: false }
-      );
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("display_name, role")
-        .eq("id", authUser.id)
-        .maybeSingle();
-
-      if (!active) return;
-      setUser({
-        id: authUser.id,
-        displayName: getSanitizedDisplayName(
-          profile?.display_name ?? fallbackName
-        ),
-        isAdmin: profile?.role === "admin",
-      });
-      setAuthOpen(false);
-    }
-
-    supabase.auth.getUser().then(({ data }) => {
-      syncUser(data.user ?? null);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      syncUser(session?.user ?? null);
-    });
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
-
   async function handleSignOut() {
     setMenuOpen(false);
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    setUser(null);
-    router.refresh();
+    await signOut();
+  }
+
+  function handleLogoToggle() {
+    setMenuOpen(false);
+    if (aboutOpen) {
+      setAboutOpen(false);
+      if (pathname === "/") {
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      }
+      return;
+    }
+    setAboutOpen(true);
+  }
+
+  function handleGoHome() {
+    setAboutOpen(false);
+    setMenuOpen(false);
+    if (pathname === "/") {
+      if (query) {
+        setQuery("");
+        window.dispatchEvent(
+          new CustomEvent("cdd:search-submit", { detail: "" })
+        );
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    router.push("/");
   }
 
   function handleSearchChange(nextValue: string) {
@@ -150,6 +142,7 @@ export function Header() {
 
   function handleSearchSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setAboutOpen(false);
     const trimmed = query.trim();
     if (pathname === "/") {
       window.dispatchEvent(
@@ -166,12 +159,17 @@ export function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full border-b border-border bg-background/80 backdrop-blur-md">
+      <header
+        ref={headerRef}
+        className="sticky top-0 z-40 w-full border-b border-border bg-background/80 backdrop-blur-md"
+      >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-2 gap-y-2.5 px-4 py-3 sm:gap-x-4 sm:px-6">
-          {/* Left: Studio mark & name (opens About dialog) */}
+          {/* Left: Studio mark & name (toggles About overlay) */}
           <button
             type="button"
-            onClick={() => setAboutOpen(true)}
+            onClick={handleLogoToggle}
+            aria-expanded={aboutOpen}
+            aria-controls="about-overlay"
             className="flex min-w-0 items-center gap-2.5 text-left transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             aria-label={`About ${SITE_CONFIG.studioName}`}
             title={`About ${SITE_CONFIG.studioName}`}
@@ -224,6 +222,7 @@ export function Header() {
             <Link
               href="/"
               onClick={() => {
+                setAboutOpen(false);
                 if (pathname === "/" && query) {
                   setQuery("");
                   window.dispatchEvent(
@@ -244,6 +243,7 @@ export function Header() {
 
             <Link
               href="/favorites"
+              onClick={() => setAboutOpen(false)}
               className={`inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full px-2 text-sm font-medium transition lg:px-3 ${
                 isFavorites
                   ? "bg-accent text-foreground"
@@ -257,6 +257,7 @@ export function Header() {
 
             <Link
               href="/contact"
+              onClick={() => setAboutOpen(false)}
               className={`inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full px-2 text-sm font-medium transition lg:px-3 ${
                 isContact
                   ? "bg-accent text-foreground"
@@ -339,7 +340,7 @@ export function Header() {
               <button
                 type="button"
                 onClick={() => {
-                  if (pathname !== "/login") setAuthOpen(true);
+                  if (pathname !== "/login") openAuthModal();
                 }}
                 aria-label="Sign in"
                 className="ml-1.5 inline-flex size-9 items-center justify-center gap-1.5 rounded-full bg-primary px-0 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 sm:w-auto sm:px-4"
@@ -352,8 +353,13 @@ export function Header() {
         </div>
       </header>
 
-      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
-      <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
+      <AboutOverlay
+        open={aboutOpen}
+        topOffset={headerHeight}
+        categories={categories}
+        onBack={() => setAboutOpen(false)}
+        onGoHome={handleGoHome}
+      />
     </>
   );
 }

@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { Mail, MessageCircle, Phone } from "lucide-react";
+import { FeedbackTrigger } from "@/components/FeedbackTrigger";
 import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
+import { getCategories } from "@/lib/feed";
 
-export function Footer() {
+export async function Footer() {
+  const categories = await getCategories();
   const waUrl = getWhatsAppUrl();
   const year = new Date().getFullYear();
 
@@ -22,7 +25,7 @@ export function Footer() {
             Explore
           </h3>
           <ul className="mt-4 space-y-2.5 text-sm text-muted-foreground">
-            {SITE_CONFIG.defaultCategories.map((cat) => (
+            {categories.map((cat) => (
               <li key={cat.slug}>
                 <Link
                   href={`/category/${cat.slug}`}
@@ -85,12 +88,7 @@ export function Footer() {
               </a>
             )}
 
-            <Link
-              href="/login"
-              className="mt-1 text-sm text-muted-foreground underline underline-offset-4 transition hover:text-foreground"
-            >
-              Send us feedback
-            </Link>
+            <FeedbackTrigger />
           </div>
         </div>
 

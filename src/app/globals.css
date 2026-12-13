@@ -34,11 +34,10 @@ html {
   scroll-behavior: smooth;
   overflow-x: clip;
   max-width: 100%;
+  scrollbar-gutter: stable;
 }
 
 body {
-  overflow-x: clip;
-  max-width: 100%;
   background-color: var(--color-background);
   color: var(--color-foreground);
   font-family: var(--font-sans);

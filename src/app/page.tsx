@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { ArrowDown, MessageCircle } from "lucide-react";
+import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import { CategoryCarousel } from "@/components/CategoryCarousel";
 import { GalleryFeed } from "@/components/GalleryFeed";
 import { SITE_CONFIG } from "@/lib/config";
 import {
   DEFAULT_FEED_LIMIT,
+  getBeforeAfterShowcase,
   getCategories,
   getFeedPage,
   getSiteStats,
@@ -53,9 +55,10 @@ function pickHeroShowcase(items: FeedImageItem[]): FeedImageItem[] {
 }
 
 export default async function HomePage() {
-  const [stats, categories, initialFeed] = await Promise.all([
+  const [stats, categories, beforeAfter, initialFeed] = await Promise.all([
     getSiteStats(),
     getCategories(),
+    getBeforeAfterShowcase(),
     getFeedPage({ limit: DEFAULT_FEED_LIMIT }),
   ]);
 
@@ -205,6 +208,9 @@ export default async function HomePage() {
       {/* Main Content Sections */}
       <div className="mx-auto max-w-7xl space-y-20 px-4 pt-16 sm:px-6 sm:pt-20">
         <CategoryCarousel categories={categories} />
+
+        {/* Before & After Comparison (hidden when unset) */}
+        <BeforeAfterSlider showcase={beforeAfter} />
 
         {/* Masonry Design Feed */}
         <section

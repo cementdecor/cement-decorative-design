@@ -1,5 +1,6 @@
 import {
   getFeedThumbUrl,
+  getHdUrl,
   isCloudinaryConfigured,
   isValidCloudinaryPublicId,
 } from "./cloudinary";
@@ -11,6 +12,8 @@ export const MAX_CATEGORY_SLUG_LENGTH = 80;
 export const MAX_IMAGE_DIMENSION = 10000;
 export const MAX_TAGS_COUNT = 30;
 export const MAX_TAG_LENGTH = 40;
+export const MAX_COMMENT_LENGTH = 500;
+export const MAX_FEEDBACK_LENGTH = 1000;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,6 +88,18 @@ export function safeFeedThumbUrl(
   if (!isValidCloudinaryPublicId(publicId)) return null;
   try {
     return getFeedThumbUrl(publicId);
+  } catch {
+    return null;
+  }
+}
+
+export function safeHdUrl(
+  publicId: string | null | undefined
+): string | null {
+  if (!publicId || !isCloudinaryConfigured()) return null;
+  if (!isValidCloudinaryPublicId(publicId)) return null;
+  try {
+    return getHdUrl(publicId);
   } catch {
     return null;
   }

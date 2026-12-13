@@ -4,12 +4,17 @@ import {
   isValidCategorySlug,
   isValidUuid,
   safeFeedThumbUrl,
+  safeHdUrl,
 } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
+import { getSanitizedDisplayName } from "@/lib/supabase/auth";
 import { createPublicClient } from "@/lib/supabase/public";
 
 export const DEFAULT_FEED_LIMIT = 20;
 export const MAX_FEED_LIMIT = 40;
+export const DEFAULT_SIMILAR_LIMIT = 16;
+export const MAX_SIMILAR_LIMIT = 16;
+export const DEFAULT_COMMENTS_LIMIT = 100;
 export const CATALOG_CACHE_TAG = "catalog";
 const CATALOG_REVALIDATE_SECONDS = 60;
 const MAX_SEARCH_QUERY_LENGTH = 120;
@@ -53,6 +58,30 @@ export interface FeedPage {
   items: FeedImageItem[];
   nextCursor: string | null;
   totalCount?: number;
+}
+
+export interface PublicComment {
+  id: string;
+  imageId: string;
+  displayName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface BeforeAfterShowcase {
+  beforePublicId: string;
+  beforeUrl: string;
+  beforeWidth: number;
+  beforeHeight: number;
+  afterImageId: string;
+  afterPublicId: string;
+  afterUrl: string;
+  afterWidth: number;
+  afterHeight: number;
+  afterTitle: string;
+  afterCategoryName: string;
+  afterCategorySlug: string;
+  updatedAt: string;
 }
 
 export interface FeedQueryOptions {
@@ -284,6 +313,40 @@ export async function getCategoryImageCount(categoryId: string): Promise<number>
   return count ?? 0;
 }
 
+interface RawImageRow {
+  id: string;
+  cloudinary_public_id: string;
+  width: number;
+  height: number;
+  title: string;
+  description: string;
+  category_id: string;
+  tags: string[] | null;
+  created_at: string;
+  category: { name: string; slug: string } | { name: string; slug: string }[] | null;
+}
+
+const IMAGE_WITH_CATEGORY_SELECT =
+  "id, cloudinary_public_id, width, height, title, description, category_id, tags, created_at, category:categories!images_category_id_fkey(name, slug)";
+
+function mapImageRowToFeedItem(row: RawImageRow): FeedImageItem {
+  const category = unwrapRelation(row.category);
+  return {
+    id: row.id,
+    cloudinaryPublicId: row.cloudinary_public_id,
+    thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+    width: row.width,
+    height: row.height,
+    title: row.title,
+    description: row.description,
+    categoryId: row.category_id,
+    categoryName: category?.name ?? "Design",
+    categorySlug: category?.slug ?? "",
+    tags: row.tags ?? [],
+    createdAt: row.created_at,
+  };
+}
+
 async function queryFeedPageUncached(params: {
   categoryId: string | null;
   categorySlug: string | null;
@@ -304,7 +367,7 @@ async function queryFeedPageUncached(params: {
   const useSlugJoin = !params.categoryId && Boolean(params.categorySlug);
   const selectClause = useSlugJoin
     ? "id, cloudinary_public_id, width, height, title, description, category_id, tags, created_at, category:categories!images_category_id_fkey!inner(name, slug)"
-    : "id, cloudinary_public_id, width, height, title, description, category_id, tags, created_at, category:categories!images_category_id_fkey(name, slug)";
+    : IMAGE_WITH_CATEGORY_SELECT;
 
   let query = supabase
     .from("images")
@@ -350,27 +413,10 @@ async function queryFeedPageUncached(params: {
     throw new Error("Could not load designs.");
   }
 
-  const rows = data ?? [];
+  const rows = (data ?? []) as unknown as RawImageRow[];
   const hasMore = rows.length > params.limit;
   const pageRows = hasMore ? rows.slice(0, params.limit) : rows;
-
-  const items: FeedImageItem[] = pageRows.map((row) => {
-    const category = unwrapRelation(row.category);
-    return {
-      id: row.id,
-      cloudinaryPublicId: row.cloudinary_public_id,
-      thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
-      width: row.width,
-      height: row.height,
-      title: row.title,
-      description: row.description,
-      categoryId: row.category_id,
-      categoryName: category?.name ?? "Design",
-      categorySlug: category?.slug ?? "",
-      tags: row.tags ?? [],
-      createdAt: row.created_at,
-    };
-  });
+  const items: FeedImageItem[] = pageRows.map(mapImageRowToFeedItem);
 
   const last = pageRows[pageRows.length - 1];
   const nextCursor =
@@ -488,3 +534,309 @@ export async function getFeedPage(
     includeTotalCount
   );
 }
+
+const fetchCachedDesignById = unstable_cache(
+  async (id: string): Promise<FeedImageItem | null> => {
+    const supabase = createPublicClient();
+    if (!supabase) return null;
+
+    const { data, error } = await supabase
+      .from("images")
+      .select(IMAGE_WITH_CATEGORY_SELECT)
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    if (!data) return null;
+    return mapImageRowToFeedItem(data as unknown as RawImageRow);
+  },
+  ["design-by-id"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+);
+
+export const getDesignById = cache(
+  async (id: string): Promise<FeedImageItem | null> => {
+    if (!isValidUuid(id) || !createPublicClient()) return null;
+
+    try {
+      return await fetchCachedDesignById(id.trim());
+    } catch (error) {
+      console.error(
+        "Failed to fetch design by id:",
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+);
+
+const fetchCachedSimilarDesigns = unstable_cache(
+  async (imageId: string, limit: number): Promise<FeedImageItem[] | null> => {
+    const supabase = createPublicClient();
+    if (!supabase) return [];
+
+    const { data: target, error: targetError } = await supabase
+      .from("images")
+      .select("id, category_id, tags")
+      .eq("id", imageId)
+      .maybeSingle();
+
+    if (targetError) {
+      throw new Error(targetError.message);
+    }
+
+    if (!target) {
+      return null;
+    }
+
+    const normalizedTargetTags = (target.tags ?? [])
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+
+    const candidateLimit = Math.max(limit * 3, 36);
+
+    const sameCategoryPromise = supabase
+      .from("images")
+      .select(IMAGE_WITH_CATEGORY_SELECT)
+      .eq("category_id", target.category_id)
+      .neq("id", target.id)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(candidateLimit);
+
+    const overlapTagsPromise =
+      normalizedTargetTags.length > 0
+        ? supabase
+            .from("images")
+            .select(IMAGE_WITH_CATEGORY_SELECT)
+            .overlaps("tags", normalizedTargetTags)
+            .neq("id", target.id)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: false })
+            .limit(candidateLimit)
+        : Promise.resolve({ data: [], error: null });
+
+    const [catResult, tagResult] = await Promise.all([
+      sameCategoryPromise,
+      overlapTagsPromise,
+    ]);
+
+    if (catResult.error) {
+      throw new Error(catResult.error.message);
+    }
+    if (tagResult.error) {
+      throw new Error(tagResult.error.message);
+    }
+
+    const candidateMap = new Map<string, RawImageRow>();
+    for (const row of (catResult.data ?? []) as unknown as RawImageRow[]) {
+      candidateMap.set(row.id, row);
+    }
+    for (const row of (tagResult.data ?? []) as unknown as RawImageRow[]) {
+      if (!candidateMap.has(row.id)) {
+        candidateMap.set(row.id, row);
+      }
+    }
+
+    const targetTagSet = new Set(normalizedTargetTags);
+
+    const scored = Array.from(candidateMap.values()).map((row) => {
+      const sameCategory = row.category_id === target.category_id ? 1 : 0;
+      let sharedTagCount = 0;
+      for (const tag of row.tags ?? []) {
+        if (targetTagSet.has(tag.toLowerCase())) {
+          sharedTagCount += 1;
+        }
+      }
+      return {
+        row,
+        score: sameCategory * 3 + sharedTagCount * 2,
+      };
+    });
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.row.created_at !== a.row.created_at) {
+        return b.row.created_at < a.row.created_at ? -1 : 1;
+      }
+      return b.row.id < a.row.id ? -1 : b.row.id > a.row.id ? 1 : 0;
+    });
+
+    return scored.slice(0, limit).map((entry) => mapImageRowToFeedItem(entry.row));
+  },
+  ["design-similar"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+);
+
+export const getSimilarDesigns = cache(
+  async (
+    imageId: string,
+    limit = DEFAULT_SIMILAR_LIMIT
+  ): Promise<FeedImageItem[] | null> => {
+    if (!isValidUuid(imageId)) return null;
+    if (!createPublicClient()) return [];
+
+    const requested = Number(limit);
+    const boundedLimit = Number.isFinite(requested)
+      ? Math.min(MAX_SIMILAR_LIMIT, Math.max(1, Math.trunc(requested)))
+      : DEFAULT_SIMILAR_LIMIT;
+
+    try {
+      return await fetchCachedSimilarDesigns(imageId.trim(), boundedLimit);
+    } catch (error) {
+      console.error(
+        "Failed to fetch similar designs:",
+        error instanceof Error ? error.message : error
+      );
+      return [];
+    }
+  }
+);
+
+export const getPublicComments = cache(
+  async (
+    imageId: string,
+    limit = DEFAULT_COMMENTS_LIMIT
+  ): Promise<PublicComment[]> => {
+    if (!isValidUuid(imageId)) return [];
+    const supabase = createPublicClient();
+    if (!supabase) return [];
+
+    const boundedLimit = Math.min(200, Math.max(1, Math.trunc(limit)));
+
+    const { data, error } = await supabase
+      .from("public_comments")
+      .select("id, image_id, display_name, body, created_at")
+      .eq("image_id", imageId.trim())
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(boundedLimit);
+
+    if (error) {
+      console.error("Failed to fetch public comments:", error.message);
+      return [];
+    }
+
+    return (data ?? [])
+      .filter(
+        (row): row is typeof row & { id: string; image_id: string; body: string; created_at: string } =>
+          Boolean(row.id && row.image_id && row.body !== null && row.created_at)
+      )
+      .map((row) => ({
+        id: row.id,
+        imageId: row.image_id,
+        displayName: getSanitizedDisplayName(row.display_name, "Guest"),
+        body: row.body,
+        createdAt: row.created_at,
+      }));
+  }
+);
+
+interface RawBeforeAfterRow {
+  before_public_id: string | null;
+  before_width: number | null;
+  before_height: number | null;
+  after_image_id: string | null;
+  updated_at: string;
+  after:
+    | {
+        id: string;
+        cloudinary_public_id: string;
+        width: number;
+        height: number;
+        title: string;
+        category:
+          | { name: string; slug: string }
+          | { name: string; slug: string }[]
+          | null;
+      }
+    | {
+        id: string;
+        cloudinary_public_id: string;
+        width: number;
+        height: number;
+        title: string;
+        category:
+          | { name: string; slug: string }
+          | { name: string; slug: string }[]
+          | null;
+      }[]
+    | null;
+}
+
+const fetchCachedBeforeAfter = unstable_cache(
+  async (): Promise<BeforeAfterShowcase | null> => {
+    const supabase = createPublicClient();
+    if (!supabase) return null;
+
+    const { data, error } = await supabase
+      .from("before_after")
+      .select(
+        "before_public_id, before_width, before_height, after_image_id, updated_at, after:images!before_after_after_image_id_fkey(id, cloudinary_public_id, width, height, title, category:categories!images_category_id_fkey(name, slug))"
+      )
+      .eq("id", 1)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const row = data as unknown as RawBeforeAfterRow | null;
+    const beforePublicId = row?.before_public_id?.trim() ?? "";
+    const after = unwrapRelation(row?.after);
+    if (!row || !beforePublicId || !row.after_image_id || !after) {
+      return null;
+    }
+
+    const beforeUrl = safeHdUrl(beforePublicId);
+    const afterUrl = safeHdUrl(after.cloudinary_public_id);
+    if (!beforeUrl || !afterUrl) {
+      return null;
+    }
+
+    const afterCategory = unwrapRelation(after.category);
+    const afterWidth = Math.max(1, after.width || 1);
+    const afterHeight = Math.max(1, after.height || 1);
+
+    return {
+      beforePublicId,
+      beforeUrl,
+      beforeWidth:
+        row.before_width && row.before_width > 0 ? row.before_width : afterWidth,
+      beforeHeight:
+        row.before_height && row.before_height > 0
+          ? row.before_height
+          : afterHeight,
+      afterImageId: after.id,
+      afterPublicId: after.cloudinary_public_id,
+      afterUrl,
+      afterWidth,
+      afterHeight,
+      afterTitle: after.title,
+      afterCategoryName: afterCategory?.name ?? "Design",
+      afterCategorySlug: afterCategory?.slug ?? "",
+      updatedAt: row.updated_at,
+    };
+  },
+  ["feed-before-after"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+);
+
+export const getBeforeAfterShowcase = cache(
+  async (): Promise<BeforeAfterShowcase | null> => {
+    if (!createPublicClient()) return null;
+
+    try {
+      return await fetchCachedBeforeAfter();
+    } catch (error) {
+      console.error(
+        "Failed to fetch Before & After showcase:",
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+);
