@@ -2,16 +2,130 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import { Heart, Home, Landmark, Phone, Search, User, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  ChevronDown,
+  Heart,
+  Home,
+  Landmark,
+  LogOut,
+  Phone,
+  Search,
+  Shield,
+  User,
+  X,
+} from "lucide-react";
 import { AboutDialog } from "@/components/AboutDialog";
+import { AuthModal } from "@/components/AuthModal";
 import { SITE_CONFIG } from "@/lib/config";
+import { getSanitizedDisplayName } from "@/lib/supabase/auth";
+import { createClient } from "@/lib/supabase/client";
+
+interface HeaderUser {
+  id: string;
+  displayName: string;
+  isAdmin: boolean;
+}
 
 export function Header() {
   const pathname = usePathname();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [user, setUser] = useState<HeaderUser | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onPointerDown(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (
+      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    ) {
+      return;
+    }
+
+    const supabase = createClient();
+    let active = true;
+
+    async function syncUser(
+      authUser: { id: string; user_metadata?: Record<string, unknown> } | null
+    ) {
+      if (!active) return;
+      if (!authUser) {
+        setUser(null);
+        return;
+      }
+
+      const fallbackName = getSanitizedDisplayName(authUser.user_metadata?.full_name);
+      setUser((prev) =>
+        prev?.id === authUser.id
+          ? prev
+          : { id: authUser.id, displayName: fallbackName, isAdmin: false }
+      );
+
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("display_name, role")
+        .eq("id", authUser.id)
+        .maybeSingle();
+
+      if (!active) return;
+      setUser({
+        id: authUser.id,
+        displayName: getSanitizedDisplayName(
+          profile?.display_name ?? fallbackName
+        ),
+        isAdmin: profile?.role === "admin",
+      });
+      setAuthOpen(false);
+    }
+
+    supabase.auth.getUser().then(({ data }) => {
+      syncUser(data.user ?? null);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      syncUser(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  async function handleSignOut() {
+    setMenuOpen(false);
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    setUser(null);
+    router.refresh();
+  }
 
   function handleSearchChange(nextValue: string) {
     setQuery(nextValue);
@@ -130,19 +244,92 @@ export function Header() {
               <span className="hidden lg:inline">Contact</span>
             </Link>
 
-            <Link
-              href="/login"
-              aria-label="Sign in"
-              className="ml-1.5 inline-flex size-9 items-center justify-center gap-1.5 rounded-full bg-primary px-0 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 sm:w-auto sm:px-4"
-            >
-              <User className="size-4 sm:hidden" />
-              <span className="hidden sm:inline">Sign in</span>
-            </Link>
+            {user ? (
+              <div ref={menuRef} className="relative ml-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((prev) => !prev)}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                  aria-label="Account menu"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:px-3.5"
+                >
+                  <User className="size-4 shrink-0" />
+                  <span className="hidden max-w-24 truncate sm:inline">
+                    {user.displayName}
+                  </span>
+                  <ChevronDown className="hidden size-3.5 text-muted-foreground sm:inline" />
+                </button>
+
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-52 rounded-xl border border-border bg-card p-1.5 shadow-soft"
+                  >
+                    <div className="border-b border-border px-3 py-2">
+                      <p className="truncate text-xs font-semibold text-foreground">
+                        {user.displayName}
+                      </p>
+                      {user.isAdmin && (
+                        <span className="mt-1 inline-block rounded-full bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground">
+                          Admin
+                        </span>
+                      )}
+                    </div>
+
+                    <Link
+                      href="/favorites"
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className="mt-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-foreground transition hover:bg-accent"
+                    >
+                      <Heart className="size-3.5 text-muted-foreground" />
+                      Your favorites
+                    </Link>
+
+                    {user.isAdmin && (
+                      <Link
+                        href="/admin"
+                        role="menuitem"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-foreground transition hover:bg-accent"
+                      >
+                        <Shield className="size-3.5 text-muted-foreground" />
+                        Admin dashboard
+                      </Link>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleSignOut}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-foreground transition hover:bg-accent"
+                    >
+                      <LogOut className="size-3.5 text-muted-foreground" />
+                      Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (pathname !== "/login") setAuthOpen(true);
+                }}
+                aria-label="Sign in"
+                className="ml-1.5 inline-flex size-9 items-center justify-center gap-1.5 rounded-full bg-primary px-0 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 sm:w-auto sm:px-4"
+              >
+                <User className="size-4 sm:hidden" />
+                <span className="hidden sm:inline">Sign in</span>
+              </button>
+            )}
           </nav>
         </div>
       </header>
 
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
     </>
   );
 }
