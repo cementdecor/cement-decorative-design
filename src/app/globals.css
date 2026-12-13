@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: oklch(98.5% 0 0);
+  --color-foreground: oklch(21.8% 0 0);
+  --color-card: oklch(100% 0 0);
+  --color-card-foreground: oklch(21.8% 0 0);
+  --color-primary: oklch(29.7% 0 0);
+  --color-primary-foreground: oklch(100% 0 0);
+  --color-secondary: oklch(95.5% 0 0);
+  --color-secondary-foreground: oklch(21.8% 0 0);
+  --color-muted: oklch(95.5% 0 0);
+  --color-muted-foreground: oklch(47.3% 0 0);
+  --color-accent: oklch(95.5% 0 0);
+  --color-accent-foreground: oklch(21.8% 0 0);
+  --color-border: oklch(93.1% 0 0);
+  --color-input: oklch(93.1% 0 0);
+  --color-ring: oklch(29.7% 0 0);
+  --color-destructive: oklch(57.7% 0.245 27.325);
+  --color-destructive-foreground: oklch(98.4% 0.003 247.858);
+  --color-scrim: oklch(16% 0 0 / 0.62);
+  --color-on-scrim: oklch(100% 0 0);
+  --color-whatsapp: oklch(52% 0.14 152);
+  --color-whatsapp-foreground: oklch(100% 0 0);
+
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", Georgia, serif;
+
+  --radius-xl: 0.75rem;
+  --shadow-soft: 0 1px 2px oklch(0% 0 0 / 0.04), 0 10px 28px -14px oklch(0% 0 0 / 0.16);
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+body {
+  overflow-x: clip;
+  max-width: 100%;
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-sans {
+  font-family: var(--font-sans);
+}
+
+.shadow-soft {
+  box-shadow: var(--shadow-soft);
+}
+
+/* Hide horizontal scrollbar on carousel while preserving touch scroll */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

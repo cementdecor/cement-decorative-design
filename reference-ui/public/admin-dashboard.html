@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Admin — Cement Decorative Design</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header__inner">
+        <div class="header-left">
+          <a class="site-logo" href="/index.html" aria-label="Home">
+            <img src="/assets/logo.png" width="120" height="120" alt="" />
+          </a>
+          <a class="btn-home" href="/index.html">Home</a>
+        </div>
+        <div class="header-right">
+          <button type="button" class="btn-home" id="adminLogout">Log out</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="admin-layout">
+      <div class="page-hero">
+        <h1>Admin dashboard</h1>
+        <p id="adminSummary">Loading…</p>
+      </div>
+
+      <div class="admin-grid">
+        <div class="admin-card">
+          <h2 class="section-title" style="color: var(--text)">Upload image</h2>
+          <form id="uploadForm">
+            <div class="form-group">
+              <label for="upFile">Image file</label>
+              <input id="upFile" name="file" type="file" accept="image/*" required />
+            </div>
+            <div class="form-group">
+              <label for="upTitle">Title</label>
+              <input id="upTitle" name="title" type="text" />
+            </div>
+            <div class="form-group">
+              <label for="upDesc">Description</label>
+              <textarea id="upDesc" name="description" rows="3"></textarea>
+            </div>
+            <div class="form-group">
+              <label for="upCat">Category</label>
+              <select id="upCat" name="categoryId" required></select>
+            </div>
+            <div class="form-group">
+              <label for="upTags">Tags (comma-separated)</label>
+              <input
+                id="upTags"
+                name="tags"
+                type="text"
+                placeholder="e.g. pillar, floral, exterior"
+              />
+            </div>
+            <p id="uploadError" class="text-error hidden"></p>
+            <button class="btn-block" type="submit">Upload</button>
+          </form>
+        </div>
+
+        <div class="admin-card">
+          <h2 class="section-title" style="color: var(--text)">Add category</h2>
+          <form id="catForm">
+            <div class="form-group">
+              <label for="newCatName">Name</label>
+              <input id="newCatName" type="text" required />
+            </div>
+            <div class="form-group">
+              <label for="newCatSlug">Slug (url-safe)</label>
+              <input id="newCatSlug" type="text" required placeholder="e.g. outdoor-features" />
+            </div>
+            <p id="catError" class="text-error hidden"></p>
+            <button class="btn-block" type="submit">Add category</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="admin-card" style="margin-top: 1rem">
+        <h2 class="section-title" style="color: var(--text)">Category cover image</h2>
+        <form id="coverForm" class="cover-form">
+          <div class="form-group">
+            <label for="coverCat">Category</label>
+            <select id="coverCat"></select>
+          </div>
+          <div class="form-group">
+            <label for="coverImage">Cover image</label>
+            <select id="coverImage"></select>
+          </div>
+          <p id="coverError" class="text-error hidden"></p>
+          <button class="btn-block" type="submit">Set cover</button>
+        </form>
+      </div>
+
+      <div class="admin-card" style="margin-top: 1rem">
+        <h2 class="section-title" style="color: var(--text)">Before &amp; After</h2>
+        <p class="ba-help">
+          <strong>Before:</strong> choose a file from your computer.
+          <strong>After:</strong> pick an image that is already in the gallery. Then save.
+        </p>
+        <div class="ba-slots">
+          <div class="ba-slot">
+            <span class="ba-slot__label">Before</span>
+            <div class="ba-slot__preview" id="baPreviewBefore">Not selected</div>
+            <input id="baBeforeFile" type="file" accept="image/*" style="margin-top: 0.5rem; max-width: 100%" />
+          </div>
+          <div class="ba-slot">
+            <span class="ba-slot__label">After</span>
+            <div class="ba-slot__preview" id="baPreviewAfter">Not selected</div>
+          </div>
+        </div>
+        <p id="baError" class="text-error hidden"></p>
+        <p id="baStatus" class="ba-status hidden"></p>
+        <div class="ba-actions">
+          <button class="btn-block" type="button" id="baSave">Save Before &amp; After</button>
+          <button class="small-btn" type="button" id="baClear">Clear selection</button>
+        </div>
+        <h3 class="ba-picker-title">Choose the After image from the gallery</h3>
+        <div class="ba-picker" id="baPicker"></div>
+      </div>
+
+      <div class="admin-card" style="margin-top: 1rem">
+        <div class="admin-toolbar">
+          <label for="filterCat" style="font-size: 0.9rem; color: var(--muted)">Filter</label>
+          <select id="filterCat">
+            <option value="">All categories</option>
+          </select>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table" id="imgTable">
+            <thead>
+              <tr>
+                <th></th>
+                <th>Title</th>
+                <th>Category</th>
+                <th>Tags</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <div id="editModal" class="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal modal--narrow">
+        <div class="modal__head">
+          <button type="button" class="modal__close" id="editClose" aria-label="Close">×</button>
+        </div>
+        <div class="modal__body">
+          <h2 style="margin-top: 0; font-size: 1.1rem">Edit image</h2>
+          <form id="editForm">
+            <input type="hidden" id="editId" />
+            <div class="form-group">
+              <label for="editTitle">Title</label>
+              <input id="editTitle" type="text" />
+            </div>
+            <div class="form-group">
+              <label for="editDesc">Description</label>
+              <textarea id="editDesc" rows="3"></textarea>
+            </div>
+            <div class="form-group">
+              <label for="editCat">Category</label>
+              <select id="editCat"></select>
+            </div>
+            <div class="form-group">
+              <label for="editTags">Tags (comma-separated)</label>
+              <input id="editTags" type="text" />
+            </div>
+            <p id="editError" class="text-error hidden"></p>
+            <button class="btn-block" type="submit">Save</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <script src="/js/common.js"></script>
+    <script src="/js/admin-dashboard.js"></script>
+  </body>
+</html>

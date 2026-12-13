@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1113">
+<rect width="800" height="1113" fill="#f8f0ea"/>
+<rect x="70" y="90" width="660" height="933" rx="24" fill="#fffaf7" stroke="#d8b29a" stroke-width="10"/>
+<circle cx="165" cy="529" r="128" fill="#d8b29a" opacity="0.45" />
+<circle cx="502" cy="485" r="101" fill="#d8b29a" opacity="0.36" />
+<circle cx="595" cy="203" r="114" fill="#d8b29a" opacity="0.56" />
+<circle cx="179" cy="649" r="129" fill="#d8b29a" opacity="0.41" />
+<circle cx="538" cy="385" r="66" fill="#d8b29a" opacity="0.37" />
+<circle cx="435" cy="954" r="101" fill="#d8b29a" opacity="0.57" />
+<line x1="121" y1="816" x2="656" y2="816" stroke="#a06f56" stroke-width="21" stroke-linecap="round" />
+<line x1="172" y1="260" x2="661" y2="260" stroke="#a06f56" stroke-width="17" stroke-linecap="round" />
+<line x1="98" y1="763" x2="685" y2="763" stroke="#a06f56" stroke-width="16" stroke-linecap="round" />
+<line x1="123" y1="582" x2="658" y2="582" stroke="#a06f56" stroke-width="15" stroke-linecap="round" />
+<line x1="96" y1="831" x2="716" y2="831" stroke="#a06f56" stroke-width="21" stroke-linecap="round" />
+<text x="400" y="1058" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#a06f56">Pillar Design</text>
+</svg>

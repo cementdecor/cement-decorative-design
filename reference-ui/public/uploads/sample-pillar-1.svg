@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
+<rect width="800" height="1200" fill="#f6f0ea"/>
+<rect x="260" y="160" width="280" height="80" rx="18" fill="#a88a6d"/>
+<rect x="240" y="240" width="320" height="90" rx="20" fill="#ccb39a"/>
+<rect x="285" y="330" width="230" height="520" rx="100" fill="#efe2d2" stroke="#a88a6d" stroke-width="16"/>
+<path d="M315 390c35 25 60 35 85 35s50-10 85-35" fill="none" stroke="#a88a6d" stroke-width="14"/>
+<path d="M315 510c35 25 60 35 85 35s50-10 85-35" fill="none" stroke="#a88a6d" stroke-width="14"/>
+<path d="M315 630c35 25 60 35 85 35s50-10 85-35" fill="none" stroke="#a88a6d" stroke-width="14"/>
+<rect x="240" y="850" width="320" height="90" rx="20" fill="#ccb39a"/>
+<rect x="220" y="940" width="360" height="90" rx="20" fill="#a88a6d"/>
+<text x="400" y="1110" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#7b624a">Pillar Design</text>
+</svg>

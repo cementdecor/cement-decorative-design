@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign up — Cement Decorative Design</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header__inner">
+        <div class="header-left">
+          <a class="site-logo" href="/index.html" aria-label="Home">
+            <img src="/assets/logo.png" width="120" height="120" alt="" />
+          </a>
+          <a class="btn-home" href="/index.html">Home</a>
+        </div>
+        <div class="header-right">
+          <a class="btn-contact" href="/contact.html">Contact</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="admin-layout" style="max-width: 440px">
+      <div class="page-hero">
+        <h1>Create account</h1>
+        <p>Provide email or phone (at least one) and a password.</p>
+      </div>
+      <div class="admin-card">
+        <form id="signupForm">
+          <div class="form-group">
+            <label for="email">Email (optional)</label>
+            <input id="email" name="email" type="email" autocomplete="email" />
+          </div>
+          <div class="form-group">
+            <label for="phone">Phone (optional)</label>
+            <input id="phone" name="phone" type="tel" autocomplete="tel" />
+          </div>
+          <div class="form-group">
+            <label for="password">Password</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              required
+              minlength="6"
+              autocomplete="new-password"
+            />
+          </div>
+          <p id="signupError" class="text-error hidden"></p>
+          <div class="form-actions">
+            <button class="btn-block" type="submit">Sign up</button>
+          </div>
+          <a class="link-muted" href="/login.html">Already have an account? Log in</a>
+        </form>
+      </div>
+    </main>
+
+    <script src="/js/common.js"></script>
+    <script>
+      document.getElementById('signupForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const err = document.getElementById('signupError');
+        err.classList.add('hidden');
+        const email = document.getElementById('email').value.trim() || null;
+        const phone = document.getElementById('phone').value.trim() || null;
+        const password = document.getElementById('password').value;
+        if (!email && !phone) {
+          err.textContent = 'Enter at least an email or a phone number.';
+          err.classList.remove('hidden');
+          return;
+        }
+        try {
+          const res = await window.CDD.api('/api/auth/signup', {
+            method: 'POST',
+            body: JSON.stringify({ email, phone, password }),
+          });
+          window.CDD.setToken(res.token);
+          window.location.href = '/index.html';
+        } catch (x) {
+          err.textContent = x.message || 'Sign up failed';
+          err.classList.remove('hidden');
+        }
+      });
+    </script>
+  </body>
+</html>

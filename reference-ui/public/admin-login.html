@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Admin login — Cement Decorative Design</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header__inner">
+        <div class="header-left">
+          <a class="site-logo" href="/index.html" aria-label="Home">
+            <img src="/assets/logo.png" width="120" height="120" alt="" />
+          </a>
+          <a class="btn-home" href="/index.html">Home</a>
+        </div>
+        <div class="header-right">
+          <a class="btn-contact" href="/contact.html">Contact</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="admin-layout" style="max-width: 440px">
+      <div class="page-hero">
+        <h1>Admin login</h1>
+        <p>Authorized personnel only.</p>
+      </div>
+      <div class="admin-card">
+        <form id="adminLoginForm">
+          <div class="form-group">
+            <input id="adminId" name="adminId" type="text" required autocomplete="username" />
+          </div>
+          <div class="form-group">
+            <label for="adminPass">Password</label>
+            <input
+              id="adminPass"
+              name="password"
+              type="password"
+              required
+              autocomplete="current-password"
+            />
+          </div>
+          <p id="adminError" class="text-error hidden"></p>
+          <div class="form-actions">
+            <button class="btn-block" type="submit">Enter dashboard</button>
+          </div>
+          <p class="link-muted">Default admin (demo): <strong>admin</strong> / <strong>admin123</strong></p>
+          <a class="link-muted" href="/login.html">User login</a>
+        </form>
+      </div>
+    </main>
+
+    <script src="/js/common.js"></script>
+    <script>
+      document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const err = document.getElementById('adminError');
+        err.classList.add('hidden');
+        const adminId = document.getElementById('adminId').value.trim();
+        const password = document.getElementById('adminPass').value;
+        try {
+          const res = await window.CDD.api('/api/auth/admin', {
+            method: 'POST',
+            body: JSON.stringify({ adminId, password }),
+          });
+          window.CDD.setAdminToken(res.token);
+          window.location.href = '/admin-dashboard.html';
+        } catch (x) {
+          err.textContent = x.message || 'Login failed';
+          err.classList.remove('hidden');
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 997">
+<rect width="800" height="997" fill="#f7f2e8"/>
+<rect x="70" y="90" width="660" height="817" rx="24" fill="#fffdf8" stroke="#d7c092" stroke-width="10"/>
+<circle cx="450" cy="386" r="68" fill="#d7c092" opacity="0.56" />
+<circle cx="168" cy="503" r="82" fill="#d7c092" opacity="0.57" />
+<circle cx="458" cy="223" r="65" fill="#d7c092" opacity="0.59" />
+<circle cx="266" cy="298" r="64" fill="#d7c092" opacity="0.27" />
+<circle cx="421" cy="571" r="107" fill="#d7c092" opacity="0.57" />
+<line x1="108" y1="525" x2="675" y2="525" stroke="#8d7a58" stroke-width="22" stroke-linecap="round" />
+<line x1="177" y1="544" x2="666" y2="544" stroke="#8d7a58" stroke-width="20" stroke-linecap="round" />
+<line x1="129" y1="323" x2="700" y2="323" stroke="#8d7a58" stroke-width="19" stroke-linecap="round" />
+<line x1="93" y1="408" x2="646" y2="408" stroke="#8d7a58" stroke-width="23" stroke-linecap="round" />
+<line x1="128" y1="643" x2="641" y2="643" stroke="#8d7a58" stroke-width="14" stroke-linecap="round" />
+<text x="400" y="942" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#8d7a58">Ceiling Design</text>
+</svg>

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Log in — Cement Decorative Design</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header__inner">
+        <div class="header-left">
+          <a class="site-logo" href="/index.html" aria-label="Home">
+            <img src="/assets/logo.png" width="120" height="120" alt="" />
+          </a>
+          <a class="btn-home" href="/index.html">Home</a>
+        </div>
+        <div class="header-right">
+          <a class="btn-contact" href="/contact.html">Contact</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="admin-layout" style="max-width: 440px">
+      <div class="page-hero">
+        <h1>Log in</h1>
+        <p>Use your email or phone and password.</p>
+      </div>
+      <div class="admin-card">
+        <form id="loginForm">
+          <div class="form-group">
+            <label for="emailOrPhone">Email or phone</label>
+            <input id="emailOrPhone" name="emailOrPhone" type="text" required autocomplete="username" />
+          </div>
+          <div class="form-group">
+            <label for="password">Password</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              required
+              autocomplete="current-password"
+            />
+          </div>
+          <p id="loginError" class="text-error hidden"></p>
+          <div class="form-actions">
+            <button class="btn-block" type="submit">Log in</button>
+          </div>
+          <a class="link-muted" href="/signup.html">Need an account? Sign up</a>
+          <a class="link-muted" href="/admin-login.html">Admin Login</a>
+        </form>
+      </div>
+    </main>
+
+    <script src="/js/common.js"></script>
+    <script>
+      document.getElementById('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const err = document.getElementById('loginError');
+        err.classList.add('hidden');
+        const emailOrPhone = document.getElementById('emailOrPhone').value.trim();
+        const password = document.getElementById('password').value;
+        try {
+          const res = await window.CDD.api('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ emailOrPhone, password }),
+          });
+          window.CDD.setToken(res.token);
+          window.location.href = '/index.html';
+        } catch (x) {
+          err.textContent = x.message || 'Login failed';
+          err.classList.remove('hidden');
+        }
+      });
+    </script>
+  </body>
+</html>

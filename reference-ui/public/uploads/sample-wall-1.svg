@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000">
+<rect width="800" height="1000" fill="#f8f5ef"/>
+<rect x="90" y="90" width="620" height="820" rx="18" fill="#fff" stroke="#d9cfc0" stroke-width="10"/>
+<rect x="140" y="140" width="220" height="300" rx="12" fill="#efe6d9"/>
+<rect x="440" y="140" width="220" height="300" rx="12" fill="#efe6d9"/>
+<rect x="140" y="500" width="520" height="240" rx="12" fill="#faf6ef" stroke="#c8b59b" stroke-width="10"/>
+<path d="M185 620h430" stroke="#b89f80" stroke-width="12" stroke-linecap="round"/>
+<path d="M185 680h430" stroke="#d2c0a7" stroke-width="12" stroke-linecap="round"/>
+<text x="400" y="950" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#7e6d58">Wall Design</text>
+</svg>

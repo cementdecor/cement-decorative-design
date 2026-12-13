@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1151">
+<rect width="800" height="1151" fill="#f5efe6"/>
+<rect x="70" y="90" width="660" height="971" rx="24" fill="#fff9f1" stroke="#d4b896" stroke-width="10"/>
+<circle cx="162" cy="469" r="68" fill="#d4b896" opacity="0.53" />
+<circle cx="387" cy="502" r="125" fill="#d4b896" opacity="0.29" />
+<circle cx="405" cy="253" r="47" fill="#d4b896" opacity="0.57" />
+<circle cx="203" cy="552" r="119" fill="#d4b896" opacity="0.41" />
+<circle cx="384" cy="470" r="84" fill="#d4b896" opacity="0.28" />
+<circle cx="429" cy="546" r="87" fill="#d4b896" opacity="0.32" />
+<line x1="176" y1="573" x2="672" y2="573" stroke="#8b6a45" stroke-width="22" stroke-linecap="round" />
+<line x1="173" y1="785" x2="636" y2="785" stroke="#8b6a45" stroke-width="17" stroke-linecap="round" />
+<line x1="142" y1="582" x2="637" y2="582" stroke="#8b6a45" stroke-width="13" stroke-linecap="round" />
+<text x="400" y="1096" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#8b6a45">Wall Design</text>
+</svg>

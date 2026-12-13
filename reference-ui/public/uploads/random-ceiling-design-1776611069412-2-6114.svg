@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1127">
+<rect width="800" height="1127" fill="#f3f3f3"/>
+<rect x="70" y="90" width="660" height="947" rx="24" fill="#ffffff" stroke="#cfcfcf" stroke-width="10"/>
+<circle cx="144" cy="261" r="111" fill="#cfcfcf" opacity="0.55" />
+<circle cx="390" cy="331" r="112" fill="#cfcfcf" opacity="0.33" />
+<circle cx="365" cy="276" r="37" fill="#cfcfcf" opacity="0.54" />
+<circle cx="356" cy="165" r="126" fill="#cfcfcf" opacity="0.57" />
+<circle cx="550" cy="504" r="99" fill="#cfcfcf" opacity="0.39" />
+<line x1="148" y1="409" x2="679" y2="409" stroke="#8f8f8f" stroke-width="21" stroke-linecap="round" />
+<line x1="169" y1="431" x2="697" y2="431" stroke="#8f8f8f" stroke-width="21" stroke-linecap="round" />
+<line x1="162" y1="212" x2="702" y2="212" stroke="#8f8f8f" stroke-width="11" stroke-linecap="round" />
+<line x1="117" y1="858" x2="634" y2="858" stroke="#8f8f8f" stroke-width="15" stroke-linecap="round" />
+<text x="400" y="1072" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#8f8f8f">Ceiling Design</text>
+</svg>

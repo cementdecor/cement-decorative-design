@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 951">
+<rect width="800" height="951" fill="#f3f3f3"/>
+<rect x="70" y="90" width="660" height="771" rx="24" fill="#ffffff" stroke="#cfcfcf" stroke-width="10"/>
+<circle cx="557" cy="405" r="47" fill="#cfcfcf" opacity="0.43" />
+<circle cx="137" cy="197" r="90" fill="#cfcfcf" opacity="0.58" />
+<circle cx="198" cy="368" r="40" fill="#cfcfcf" opacity="0.28" />
+<circle cx="463" cy="269" r="74" fill="#cfcfcf" opacity="0.50" />
+<circle cx="483" cy="302" r="65" fill="#cfcfcf" opacity="0.52" />
+<line x1="94" y1="507" x2="684" y2="507" stroke="#8f8f8f" stroke-width="17" stroke-linecap="round" />
+<line x1="130" y1="238" x2="703" y2="238" stroke="#8f8f8f" stroke-width="24" stroke-linecap="round" />
+<line x1="106" y1="742" x2="672" y2="742" stroke="#8f8f8f" stroke-width="11" stroke-linecap="round" />
+<line x1="167" y1="334" x2="637" y2="334" stroke="#8f8f8f" stroke-width="19" stroke-linecap="round" />
+<text x="400" y="896" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#8f8f8f">Elevation Design</text>
+</svg>

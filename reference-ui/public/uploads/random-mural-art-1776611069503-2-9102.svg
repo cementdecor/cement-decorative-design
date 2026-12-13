@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1031">
+<rect width="800" height="1031" fill="#f5efe6"/>
+<rect x="70" y="90" width="660" height="851" rx="24" fill="#fff9f1" stroke="#d4b896" stroke-width="10"/>
+<circle cx="286" cy="721" r="51" fill="#d4b896" opacity="0.59" />
+<circle cx="610" cy="360" r="69" fill="#d4b896" opacity="0.26" />
+<circle cx="374" cy="316" r="122" fill="#d4b896" opacity="0.26" />
+<circle cx="436" cy="375" r="113" fill="#d4b896" opacity="0.56" />
+<line x1="137" y1="430" x2="717" y2="430" stroke="#8b6a45" stroke-width="19" stroke-linecap="round" />
+<line x1="165" y1="600" x2="711" y2="600" stroke="#8b6a45" stroke-width="14" stroke-linecap="round" />
+<line x1="178" y1="520" x2="683" y2="520" stroke="#8b6a45" stroke-width="21" stroke-linecap="round" />
+<line x1="162" y1="319" x2="704" y2="319" stroke="#8b6a45" stroke-width="17" stroke-linecap="round" />
+<text x="400" y="976" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#8b6a45">Mural Art</text>
+</svg>
