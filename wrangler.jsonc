@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "cement-decorative-design",
+  "name": "designs",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-13",
   "compatibility_flags": [
@@ -14,11 +14,11 @@
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "cement-decorative-design"
+      "service": "designs"
     }
   ],
   "vars": {
-    "NEXT_PUBLIC_SITE_URL": "https://cement-decorative-design.cementdecor.workers.dev",
+    "NEXT_PUBLIC_SITE_URL": "https://designs.cementdecor.workers.dev",
     "NEXT_PUBLIC_STUDIO_NAME": "Cement Decorative Design",
     "NEXT_PUBLIC_ARTISAN_NAME": "Luffy",
     "NEXT_PUBLIC_WHATSAPP_NUMBER": "919943555349",
