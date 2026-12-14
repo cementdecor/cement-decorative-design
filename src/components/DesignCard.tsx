@@ -88,10 +88,10 @@ export function DesignCard({
               : `Save ${displayTitle} to favorites`
           }
           aria-pressed={favorited}
-          className={`absolute top-2.5 right-2.5 z-10 inline-flex size-8 items-center justify-center rounded-full shadow-2xs transition focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+          className={`absolute top-2.5 right-2.5 z-10 size-8 items-center justify-center rounded-full shadow-2xs transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
             favorited
-              ? "bg-card/95 text-destructive opacity-100 ring-1 ring-black/8"
-              : "bg-card/90 text-foreground opacity-90 backdrop-blur-xs hover:bg-card sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+              ? "inline-flex bg-card/95 text-destructive opacity-100 ring-1 ring-black/8"
+              : "hidden bg-card/90 text-foreground opacity-0 pointer-events-none backdrop-blur-xs hover:bg-card sm:inline-flex sm:group-hover:pointer-events-auto sm:group-hover:opacity-100 sm:group-focus-within:pointer-events-auto sm:group-focus-within:opacity-100"
           }`}
         >
           <Heart className={`size-4 ${favorited ? "fill-current" : ""}`} />

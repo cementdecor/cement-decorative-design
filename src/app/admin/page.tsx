@@ -28,6 +28,7 @@ export default async function AdminPage() {
     { data: categoriesRows },
     { data: imagesRows },
     { data: beforeAfterRow },
+    { data: siteSettingsRow },
     { data: commentsRows, count: commentsCount },
     { data: feedbackRows, count: feedbackCount },
   ] = await Promise.all([
@@ -50,6 +51,11 @@ export default async function AdminPage() {
       .select(
         "before_public_id, before_width, before_height, after_image_id, updated_at"
       )
+      .eq("id", 1)
+      .maybeSingle(),
+    supabase
+      .from("site_settings")
+      .select("comments_enabled")
       .eq("id", 1)
       .maybeSingle(),
     supabase
@@ -135,6 +141,7 @@ export default async function AdminPage() {
     },
     comments,
     feedback,
+    commentsEnabled: siteSettingsRow?.comments_enabled ?? true,
     cloudinaryConfigured: isCloudinaryConfigured(),
   };
 

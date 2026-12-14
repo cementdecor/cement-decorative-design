@@ -72,10 +72,12 @@ begin
     raise exception 'Expected postgres role update to promote admin';
   end if;
 
-  -- 4. Admin inserts image and verifies lowercase tag normalization
+  -- 4. Admin inserts image, ensures comments start enabled in test txn, and verifies lowercase tag normalization
   perform set_config('request.jwt.claim.sub', v_admin_id::text, true);
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   set local role authenticated;
+
+  update public.site_settings set comments_enabled = true where id = 1;
 
   insert into public.images (cloudinary_public_id, width, height, title, description, category_id, tags)
   values ('cement-designs/test-ceiling-1', 1200, 1600, 'Lotus Medallion', 'Handcrafted ceiling', v_cat_id, array['Ceiling', ' Floral ', 'ceiling'])
@@ -245,7 +247,7 @@ begin
     null;
   end;
 
-  -- 8. Admin can read feedback and delete any comment
+  -- 8. Admin can read feedback, toggle site_settings.comments_enabled, and delete any comment
   reset role;
   perform set_config('request.jwt.claim.sub', v_admin_id::text, true);
   perform set_config('request.jwt.claim.role', 'authenticated', true);
@@ -255,6 +257,45 @@ begin
   if v_count <> 1 then
     raise exception 'Admin could not read feedback!';
   end if;
+
+  -- Normal user cannot modify site_settings
+  perform set_config('request.jwt.claim.sub', v_user_a_id::text, true);
+  update public.site_settings set comments_enabled = false where id = 1;
+  get diagnostics v_count = row_count;
+  if v_count <> 0 then
+    raise exception 'Normal user was allowed to update site_settings!';
+  end if;
+
+  -- Admin disables comments globally
+  perform set_config('request.jwt.claim.sub', v_admin_id::text, true);
+  update public.site_settings set comments_enabled = false where id = 1;
+
+  -- Normal user cannot insert comment while comments_enabled = false
+  perform set_config('request.jwt.claim.sub', v_user_a_id::text, true);
+  begin
+    insert into public.comments (image_id, user_id, body) values (v_img_id, v_user_a_id, 'Blocked comment');
+    raise exception 'User A inserted comment while comments_enabled = false!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  -- Anon sees 0 rows in public_comments while comments_enabled = false
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claim.role', 'anon', true);
+  set local role anon;
+
+  select count(*) into v_count from public.public_comments where id = v_comment_id;
+  if v_count <> 0 then
+    raise exception 'Anon still saw public_comments while comments_enabled = false!';
+  end if;
+
+  -- Admin restores comments_enabled = true and can delete user comment
+  reset role;
+  perform set_config('request.jwt.claim.sub', v_admin_id::text, true);
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  set local role authenticated;
+
+  update public.site_settings set comments_enabled = true where id = 1;
 
   delete from public.comments where id = v_comment_id;
   get diagnostics v_count = row_count;

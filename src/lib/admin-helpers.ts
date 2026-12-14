@@ -1,6 +1,7 @@
 import {
   getFeedThumbUrl,
   getHdUrl,
+  getOgImageUrl,
   isCloudinaryConfigured,
   isValidCloudinaryPublicId,
 } from "./cloudinary";
@@ -81,26 +82,33 @@ export function formatAdminDate(iso: string): string {
   }
 }
 
-export function safeFeedThumbUrl(
-  publicId: string | null | undefined
+function buildSafeCloudinaryUrl(
+  publicId: string | null | undefined,
+  builder: (id: string) => string
 ): string | null {
   if (!publicId || !isCloudinaryConfigured()) return null;
   if (!isValidCloudinaryPublicId(publicId)) return null;
   try {
-    return getFeedThumbUrl(publicId);
+    return builder(publicId);
   } catch {
     return null;
   }
 }
 
+export function safeFeedThumbUrl(
+  publicId: string | null | undefined
+): string | null {
+  return buildSafeCloudinaryUrl(publicId, getFeedThumbUrl);
+}
+
 export function safeHdUrl(
   publicId: string | null | undefined
 ): string | null {
-  if (!publicId || !isCloudinaryConfigured()) return null;
-  if (!isValidCloudinaryPublicId(publicId)) return null;
-  try {
-    return getHdUrl(publicId);
-  } catch {
-    return null;
-  }
+  return buildSafeCloudinaryUrl(publicId, getHdUrl);
+}
+
+export function safeOgImageUrl(
+  publicId: string | null | undefined
+): string | null {
+  return buildSafeCloudinaryUrl(publicId, getOgImageUrl);
 }

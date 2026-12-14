@@ -6,6 +6,9 @@ import { SITE_CONFIG } from "@/lib/config";
 export const metadata: Metadata = {
   title: "Privacy Policy",
   description: `How ${SITE_CONFIG.studioName} handles Google Sign-In, saved favorites, comments, and feedback.`,
+  alternates: {
+    canonical: "/privacy",
+  },
 };
 
 export default function PrivacyPage() {

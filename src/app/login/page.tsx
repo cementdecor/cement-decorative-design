@@ -10,6 +10,10 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Sign in",
+  robots: {
+    index: false,
+    follow: false,
+  },
 };
 
 const ERROR_MESSAGES: Record<string, string> = {

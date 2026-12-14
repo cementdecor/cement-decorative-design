@@ -1,3 +1,19 @@
+function sanitizeSiteUrl(value: string | undefined): string {
+  const trimmed = (value ?? "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "http://localhost:3000";
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+    }
+  } catch {
+    // Fall back to localhost if NEXT_PUBLIC_SITE_URL is malformed.
+  }
+
+  return "http://localhost:3000";
+}
+
 function sanitizeExternalUrl(value: string | undefined): string | null {
   if (!value) return null;
   const trimmed = value.trim();
@@ -24,7 +40,7 @@ const artisanName = (process.env.NEXT_PUBLIC_ARTISAN_NAME || "").trim() || "Luff
 export const SITE_CONFIG = {
   studioName: process.env.NEXT_PUBLIC_STUDIO_NAME || "Cement Decorative Design",
   tagline: "Decorative cement work, shaped by hand.",
-  siteUrl: process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000",
+  siteUrl: sanitizeSiteUrl(process.env.NEXT_PUBLIC_SITE_URL),
   credit: "Designed & Developed by Poovarason",
   artisan: {
     name: artisanName,

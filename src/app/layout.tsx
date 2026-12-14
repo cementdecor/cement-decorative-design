@@ -9,7 +9,8 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { ViewerProvider } from "@/components/ViewerProvider";
 import { SITE_CONFIG } from "@/lib/config";
-import { getCategories } from "@/lib/feed";
+import { getCategories, getCommentsEnabled } from "@/lib/feed";
+import { DEFAULT_OG_IMAGE } from "@/lib/seo";
 import "./globals.css";
 
 export const viewport: Viewport = {
@@ -18,14 +19,33 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const defaultTitle = `${SITE_CONFIG.studioName} — Ceilings, pillars, walls, murals & elevations`;
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_CONFIG.siteUrl),
   title: {
-    default: `${SITE_CONFIG.studioName} — Ceilings, pillars, walls, murals & elevations`,
+    default: defaultTitle,
     template: `%s — ${SITE_CONFIG.studioName}`,
   },
   description: SITE_CONFIG.tagline,
   icons: {
     icon: "/assets/logo.svg",
+    apple: "/assets/logo.png",
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    siteName: SITE_CONFIG.studioName,
+    title: defaultTitle,
+    description: SITE_CONFIG.tagline,
+    url: "/",
+    images: [DEFAULT_OG_IMAGE],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: defaultTitle,
+    description: SITE_CONFIG.tagline,
+    images: [DEFAULT_OG_IMAGE.url],
   },
 };
 
@@ -34,7 +54,10 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const categories = await getCategories();
+  const [categories, commentsEnabled] = await Promise.all([
+    getCategories(),
+    getCommentsEnabled(),
+  ]);
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -42,7 +65,7 @@ export default async function RootLayout({
         suppressHydrationWarning
         className="flex min-h-screen w-full flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground"
       >
-        <ViewerProvider>
+        <ViewerProvider initialCommentsEnabled={commentsEnabled}>
           <Header
             categories={categories.map((cat) => ({
               name: cat.name,

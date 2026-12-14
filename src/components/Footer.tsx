@@ -21,9 +21,9 @@ export async function Footer() {
         </div>
 
         <div className="min-w-0">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.18em] text-foreground">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-foreground">
             Explore
-          </h3>
+          </h2>
           <ul className="mt-4 space-y-2.5 text-sm text-muted-foreground">
             {categories.map((cat) => (
               <li key={cat.slug}>
@@ -44,9 +44,9 @@ export async function Footer() {
         </div>
 
         <div className="min-w-0">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.18em] text-foreground">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-foreground">
             Get in touch
-          </h3>
+          </h2>
           <div className="mt-4 flex flex-col items-start gap-2.5">
             <a
               href={waUrl}
@@ -93,9 +93,9 @@ export async function Footer() {
         </div>
 
         <div className="min-w-0">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.18em] text-foreground">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-foreground">
             Studio
-          </h3>
+          </h2>
           <ul className="mt-4 space-y-2.5 text-sm text-muted-foreground">
             <li>
               <Link href="/contact" className="transition hover:text-foreground">

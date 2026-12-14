@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAX_CATEGORY_NAME_LENGTH,
@@ -90,6 +90,7 @@ function revalidateCatalogPaths(designId?: string) {
   revalidateTag(CATALOG_CACHE_TAG, "max");
   revalidatePath("/admin");
   revalidatePath("/");
+  revalidatePath("/sitemap.xml");
   revalidatePath("/category/[slug]", "page");
   if (designId) {
     revalidatePath(`/design/${designId}`);
@@ -724,4 +725,37 @@ export async function deleteFeedbackAction(
 
   revalidatePath("/admin");
   return { ok: true };
+}
+
+export async function setCommentsEnabledAction(
+  enabled: boolean
+): Promise<AdminActionResult<{ commentsEnabled: boolean }>> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const nextEnabled = Boolean(enabled);
+
+  const { error } = await guard.supabase.from("site_settings").upsert(
+    {
+      id: 1,
+      comments_enabled: nextEnabled,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
+  );
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || "Could not update comment settings.",
+    };
+  }
+
+  updateTag(CATALOG_CACHE_TAG);
+  revalidatePath("/", "layout");
+  revalidatePath("/admin");
+  revalidatePath("/");
+  revalidatePath("/design/[id]", "page");
+
+  return { ok: true, commentsEnabled: nextEnabled };
 }

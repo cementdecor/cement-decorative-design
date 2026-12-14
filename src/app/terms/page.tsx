@@ -6,6 +6,9 @@ import { SITE_CONFIG } from "@/lib/config";
 export const metadata: Metadata = {
   title: "Terms & Conditions",
   description: `Terms of use for browsing ${SITE_CONFIG.studioName}, sharing designs, and requesting consultations.`,
+  alternates: {
+    canonical: "/terms",
+  },
 };
 
 export default function TermsPage() {

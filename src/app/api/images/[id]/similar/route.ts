@@ -6,6 +6,8 @@ import {
   getSimilarDesigns,
 } from "@/lib/feed";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -47,8 +49,7 @@ export async function GET(
       {
         status: 200,
         headers: {
-          "Cache-Control":
-            "public, max-age=0, s-maxage=30, stale-while-revalidate=60",
+          "Cache-Control": "no-store",
         },
       }
     );

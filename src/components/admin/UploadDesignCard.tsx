@@ -144,7 +144,7 @@ export function UploadDesignCard({
   return (
     <section
       aria-labelledby="upload-design-heading"
-      className="rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
+      className="min-w-0 rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
     >
       <div className="flex items-start justify-between gap-3">
         <div>

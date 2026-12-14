@@ -139,6 +139,19 @@ export async function createCommentAction(input: {
     };
   }
 
+  const { data: settings } = await guard.supabase
+    .from("site_settings")
+    .select("comments_enabled")
+    .eq("id", 1)
+    .maybeSingle();
+
+  if (settings && settings.comments_enabled === false) {
+    return {
+      ok: false,
+      error: "Comments are currently turned off.",
+    };
+  }
+
   const { data: inserted, error: insertError } = await guard.supabase
     .from("comments")
     .insert({
@@ -152,6 +165,9 @@ export async function createCommentAction(input: {
   if (insertError || !inserted) {
     if (insertError?.code === "23503") {
       return { ok: false, error: "Design not found." };
+    }
+    if (insertError?.code === "42501") {
+      return { ok: false, error: "Comments are currently turned off." };
     }
     return { ok: false, error: "Could not post your comment right now." };
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { getSafeNextPath } from "@/lib/supabase/auth";
 
@@ -15,6 +15,29 @@ export function GoogleSignInButton({
 }: GoogleSignInButtonProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const stuckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    function clearStuckTimer() {
+      if (stuckTimerRef.current !== null) {
+        clearTimeout(stuckTimerRef.current);
+        stuckTimerRef.current = null;
+      }
+    }
+
+    function onPageShow() {
+      clearStuckTimer();
+      setLoading(false);
+    }
+
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("pagehide", clearStuckTimer);
+    return () => {
+      clearStuckTimer();
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("pagehide", clearStuckTimer);
+    };
+  }, []);
 
   async function handleGoogleSignIn() {
     setError(null);
@@ -38,7 +61,7 @@ export function GoogleSignInButton({
         callbackUrl.searchParams.set("next", safeNext);
       }
 
-      const { error: oauthError } = await supabase.auth.signInWithOAuth({
+      const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
           redirectTo: callbackUrl.toString(),
@@ -48,7 +71,22 @@ export function GoogleSignInButton({
       if (oauthError) {
         setError(oauthError.message || "Could not start Google sign-in.");
         setLoading(false);
+        return;
       }
+
+      if (!data?.url) {
+        setError("Could not start Google sign-in. Please try again.");
+        setLoading(false);
+        return;
+      }
+
+      stuckTimerRef.current = setTimeout(() => {
+        stuckTimerRef.current = null;
+        setLoading(false);
+        setError(
+          "Redirect to Google was blocked or timed out. Try opening this login page directly in Chrome, Brave, or Microsoft Edge."
+        );
+      }, 6000);
     } catch {
       setError("Could not connect to Google sign-in. Please try again.");
       setLoading(false);

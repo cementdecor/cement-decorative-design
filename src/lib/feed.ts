@@ -5,6 +5,7 @@ import {
   isValidUuid,
   safeFeedThumbUrl,
   safeHdUrl,
+  safeOgImageUrl,
 } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
 import { getSanitizedDisplayName } from "@/lib/supabase/auth";
@@ -13,10 +14,12 @@ import { createPublicClient } from "@/lib/supabase/public";
 export const DEFAULT_FEED_LIMIT = 20;
 export const MAX_FEED_LIMIT = 40;
 export const DEFAULT_SIMILAR_LIMIT = 16;
-export const MAX_SIMILAR_LIMIT = 16;
+export const MAX_SIMILAR_LIMIT = 20;
 export const DEFAULT_COMMENTS_LIMIT = 100;
 export const CATALOG_CACHE_TAG = "catalog";
 const CATALOG_REVALIDATE_SECONDS = 60;
+const SIMILAR_CATALOG_BATCH_SIZE = 1000;
+const MAX_SIMILAR_CATALOG_ROWS = 5000;
 const MAX_SEARCH_QUERY_LENGTH = 120;
 const MAX_SEARCH_TOKENS = 5;
 
@@ -573,128 +576,192 @@ export const getDesignById = cache(
   }
 );
 
-const fetchCachedSimilarDesigns = unstable_cache(
-  async (imageId: string, limit: number): Promise<FeedImageItem[] | null> => {
+function normalizeTagSet(
+  tags: readonly string[] | null | undefined
+): Set<string> {
+  const normalized = new Set<string>();
+  for (const tag of tags ?? []) {
+    const cleaned = tag.trim().toLowerCase();
+    if (cleaned) {
+      normalized.add(cleaned);
+    }
+  }
+  return normalized;
+}
+
+function hasOverlappingNormalizedTag(
+  tags: readonly string[] | null | undefined,
+  targetTags: ReadonlySet<string>
+): boolean {
+  if (targetTags.size === 0 || !tags || tags.length === 0) {
+    return false;
+  }
+
+  for (const tag of tags) {
+    const cleaned = tag.trim().toLowerCase();
+    if (cleaned && targetTags.has(cleaned)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function fisherYatesShuffle<T>(items: T[], maxItems = items.length): T[] {
+  const take = Math.min(items.length, Math.max(0, maxItems));
+  const loopEnd = Math.min(take, Math.max(0, items.length - 1));
+
+  for (let i = 0; i < loopEnd; i += 1) {
+    const swapIdx = i + Math.floor(Math.random() * (items.length - i));
+    [items[i], items[swapIdx]] = [items[swapIdx], items[i]];
+  }
+
+  return take === items.length ? items : items.slice(0, take);
+}
+
+const fetchCachedSimilarCatalog = unstable_cache(
+  async (): Promise<RawImageRow[]> => {
     const supabase = createPublicClient();
     if (!supabase) return [];
 
-    const { data: target, error: targetError } = await supabase
-      .from("images")
-      .select("id, category_id, tags")
-      .eq("id", imageId)
-      .maybeSingle();
+    const rows: RawImageRow[] = [];
 
-    if (targetError) {
-      throw new Error(targetError.message);
-    }
+    for (
+      let offset = 0;
+      offset < MAX_SIMILAR_CATALOG_ROWS;
+      offset += SIMILAR_CATALOG_BATCH_SIZE
+    ) {
+      const { data, error } = await supabase
+        .from("images")
+        .select(IMAGE_WITH_CATEGORY_SELECT)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + SIMILAR_CATALOG_BATCH_SIZE - 1);
 
-    if (!target) {
-      return null;
-    }
+      if (error) {
+        throw new Error(error.message);
+      }
 
-    const normalizedTargetTags = (target.tags ?? [])
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean);
+      const batch = (data ?? []) as unknown as RawImageRow[];
+      rows.push(...batch);
 
-    const candidateLimit = Math.max(limit * 3, 36);
-
-    const sameCategoryPromise = supabase
-      .from("images")
-      .select(IMAGE_WITH_CATEGORY_SELECT)
-      .eq("category_id", target.category_id)
-      .neq("id", target.id)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(candidateLimit);
-
-    const overlapTagsPromise =
-      normalizedTargetTags.length > 0
-        ? supabase
-            .from("images")
-            .select(IMAGE_WITH_CATEGORY_SELECT)
-            .overlaps("tags", normalizedTargetTags)
-            .neq("id", target.id)
-            .order("created_at", { ascending: false })
-            .order("id", { ascending: false })
-            .limit(candidateLimit)
-        : Promise.resolve({ data: [], error: null });
-
-    const [catResult, tagResult] = await Promise.all([
-      sameCategoryPromise,
-      overlapTagsPromise,
-    ]);
-
-    if (catResult.error) {
-      throw new Error(catResult.error.message);
-    }
-    if (tagResult.error) {
-      throw new Error(tagResult.error.message);
-    }
-
-    const candidateMap = new Map<string, RawImageRow>();
-    for (const row of (catResult.data ?? []) as unknown as RawImageRow[]) {
-      candidateMap.set(row.id, row);
-    }
-    for (const row of (tagResult.data ?? []) as unknown as RawImageRow[]) {
-      if (!candidateMap.has(row.id)) {
-        candidateMap.set(row.id, row);
+      if (batch.length < SIMILAR_CATALOG_BATCH_SIZE) {
+        break;
       }
     }
 
-    const targetTagSet = new Set(normalizedTargetTags);
-
-    const scored = Array.from(candidateMap.values()).map((row) => {
-      const sameCategory = row.category_id === target.category_id ? 1 : 0;
-      let sharedTagCount = 0;
-      for (const tag of row.tags ?? []) {
-        if (targetTagSet.has(tag.toLowerCase())) {
-          sharedTagCount += 1;
-        }
-      }
-      return {
-        row,
-        score: sameCategory * 3 + sharedTagCount * 2,
-      };
-    });
-
-    scored.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (b.row.created_at !== a.row.created_at) {
-        return b.row.created_at < a.row.created_at ? -1 : 1;
-      }
-      return b.row.id < a.row.id ? -1 : b.row.id > a.row.id ? 1 : 0;
-    });
-
-    return scored.slice(0, limit).map((entry) => mapImageRowToFeedItem(entry.row));
+    return rows;
   },
-  ["design-similar"],
+  ["design-similar-catalog"],
   { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
 );
 
-export const getSimilarDesigns = cache(
-  async (
-    imageId: string,
-    limit = DEFAULT_SIMILAR_LIMIT
-  ): Promise<FeedImageItem[] | null> => {
-    if (!isValidUuid(imageId)) return null;
-    if (!createPublicClient()) return [];
+const getSimilarCatalogInRequest = cache(() => fetchCachedSimilarCatalog());
 
-    const requested = Number(limit);
-    const boundedLimit = Number.isFinite(requested)
-      ? Math.min(MAX_SIMILAR_LIMIT, Math.max(1, Math.trunc(requested)))
-      : DEFAULT_SIMILAR_LIMIT;
+export async function getSimilarDesigns(
+  imageId: string,
+  limit = DEFAULT_SIMILAR_LIMIT
+): Promise<FeedImageItem[] | null> {
+  if (!isValidUuid(imageId)) return null;
+  if (!createPublicClient()) return [];
 
-    try {
-      return await fetchCachedSimilarDesigns(imageId.trim(), boundedLimit);
-    } catch (error) {
-      console.error(
-        "Failed to fetch similar designs:",
-        error instanceof Error ? error.message : error
-      );
-      return [];
+  const normalizedId = imageId.trim().toLowerCase();
+  const requested = Number(limit);
+  const boundedLimit = Number.isFinite(requested)
+    ? Math.min(MAX_SIMILAR_LIMIT, Math.max(1, Math.trunc(requested)))
+    : DEFAULT_SIMILAR_LIMIT;
+
+  try {
+    const catalogRows = await getSimilarCatalogInRequest();
+    const targetRow = catalogRows.find(
+      (row) => row.id.toLowerCase() === normalizedId
+    );
+
+    let targetCategoryId: string;
+    let targetTagSet: Set<string>;
+
+    if (targetRow) {
+      targetCategoryId = targetRow.category_id;
+      targetTagSet = normalizeTagSet(targetRow.tags);
+    } else if (catalogRows.length < MAX_SIMILAR_CATALOG_ROWS) {
+      return null;
+    } else {
+      const fallbackTarget = await getDesignById(normalizedId);
+      if (!fallbackTarget) {
+        return null;
+      }
+      targetCategoryId = fallbackTarget.categoryId;
+      targetTagSet = normalizeTagSet(fallbackTarget.tags);
     }
+
+    const related: RawImageRow[] = [];
+    const remaining: RawImageRow[] = [];
+
+    for (const row of catalogRows) {
+      if (row.id.toLowerCase() === normalizedId) {
+        continue;
+      }
+
+      if (
+        row.category_id === targetCategoryId ||
+        hasOverlappingNormalizedTag(row.tags, targetTagSet)
+      ) {
+        related.push(row);
+      } else {
+        remaining.push(row);
+      }
+    }
+
+    const pickedRows = fisherYatesShuffle(related, boundedLimit);
+    if (pickedRows.length < boundedLimit && remaining.length > 0) {
+      const needed = boundedLimit - pickedRows.length;
+      pickedRows.push(...fisherYatesShuffle(remaining, needed));
+    }
+
+    return pickedRows.map(mapImageRowToFeedItem);
+  } catch (error) {
+    console.error(
+      "Failed to fetch similar designs:",
+      error instanceof Error ? error.message : error
+    );
+    return [];
   }
+}
+
+const fetchCachedCommentsEnabled = unstable_cache(
+  async (): Promise<boolean> => {
+    const supabase = createPublicClient();
+    if (!supabase) return true;
+
+    const { data, error } = await supabase
+      .from("site_settings")
+      .select("comments_enabled")
+      .eq("id", 1)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return data?.comments_enabled ?? true;
+  },
+  ["feed-comments-enabled"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
 );
+
+export const getCommentsEnabled = cache(async (): Promise<boolean> => {
+  if (!createPublicClient()) return true;
+
+  try {
+    return await fetchCachedCommentsEnabled();
+  } catch (error) {
+    console.error(
+      "Failed to fetch comments setting:",
+      error instanceof Error ? error.message : error
+    );
+    return true;
+  }
+});
 
 export const getPublicComments = cache(
   async (
@@ -704,6 +771,10 @@ export const getPublicComments = cache(
     if (!isValidUuid(imageId)) return [];
     const supabase = createPublicClient();
     if (!supabase) return [];
+
+    if (!(await getCommentsEnabled())) {
+      return [];
+    }
 
     const boundedLimit = Math.min(200, Math.max(1, Math.trunc(limit)));
 
@@ -837,6 +908,71 @@ export const getBeforeAfterShowcase = cache(
         error instanceof Error ? error.message : error
       );
       return null;
+    }
+  }
+);
+
+export interface SitemapDesignEntry {
+  id: string;
+  ogImageUrl: string | null;
+  createdAt: string;
+}
+
+const SITEMAP_BATCH_SIZE = 1000;
+const MAX_SITEMAP_DESIGNS = 10000;
+const SITEMAP_REVALIDATE_SECONDS = 300;
+
+const fetchCachedSitemapDesigns = unstable_cache(
+  async (): Promise<SitemapDesignEntry[]> => {
+    const supabase = createPublicClient();
+    if (!supabase) return [];
+
+    const results: SitemapDesignEntry[] = [];
+
+    for (let offset = 0; offset < MAX_SITEMAP_DESIGNS; offset += SITEMAP_BATCH_SIZE) {
+      const { data, error } = await supabase
+        .from("images")
+        .select("id, cloudinary_public_id, created_at")
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + SITEMAP_BATCH_SIZE - 1);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const batch = data ?? [];
+      for (const row of batch) {
+        results.push({
+          id: row.id,
+          ogImageUrl: safeOgImageUrl(row.cloudinary_public_id),
+          createdAt: row.created_at,
+        });
+      }
+
+      if (batch.length < SITEMAP_BATCH_SIZE) {
+        break;
+      }
+    }
+
+    return results;
+  },
+  ["sitemap-designs"],
+  { revalidate: SITEMAP_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+);
+
+export const getSitemapDesigns = cache(
+  async (): Promise<SitemapDesignEntry[]> => {
+    if (!createPublicClient()) return [];
+
+    try {
+      return await fetchCachedSitemapDesigns();
+    } catch (error) {
+      console.error(
+        "Failed to fetch sitemap designs:",
+        error instanceof Error ? error.message : error
+      );
+      return [];
     }
   }
 );

@@ -38,3 +38,7 @@ yarn-error.log*
 # Env files
 .env
 .env*.local
+
+# QA & browser automation artifacts
+/.qa-screenshots/
+/.playwright-cli/

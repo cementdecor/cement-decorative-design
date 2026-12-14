@@ -33,6 +33,8 @@ export interface AuthModalOptions {
 interface ViewerContextValue {
   user: ViewerUser | null;
   authLoaded: boolean;
+  commentsEnabled: boolean;
+  setCommentsEnabled: (enabled: boolean) => void;
   favoriteIds: Set<string>;
   isFavorited: (imageId: string) => boolean;
   toggleFavorite: (imageId: string, nextPath?: string) => Promise<boolean>;
@@ -51,10 +53,17 @@ function isSupabaseConfigured(): boolean {
   );
 }
 
-export function ViewerProvider({ children }: { children: ReactNode }) {
+export function ViewerProvider({
+  children,
+  initialCommentsEnabled = true,
+}: {
+  children: ReactNode;
+  initialCommentsEnabled?: boolean;
+}) {
   const router = useRouter();
   const [user, setUser] = useState<ViewerUser | null>(null);
   const [authLoaded, setAuthLoaded] = useState(false);
+  const [commentsEnabled, setCommentsEnabled] = useState(initialCommentsEnabled);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set());
   const [authModalState, setAuthModalState] = useState<
     (AuthModalOptions & { open: boolean })
@@ -68,6 +77,28 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
 
   const userRef = useRef<ViewerUser | null>(user);
   userRef.current = user;
+
+  useEffect(() => {
+    setCommentsEnabled(initialCommentsEnabled);
+  }, [initialCommentsEnabled]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    let active = true;
+    const supabase = createClient();
+    supabase
+      .from("site_settings")
+      .select("comments_enabled")
+      .eq("id", 1)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!active || error || !data) return;
+        setCommentsEnabled(data.comments_enabled);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!toastError) return;
@@ -289,6 +320,8 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       authLoaded,
+      commentsEnabled,
+      setCommentsEnabled,
       favoriteIds,
       isFavorited,
       toggleFavorite,
@@ -300,6 +333,7 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
     [
       user,
       authLoaded,
+      commentsEnabled,
       favoriteIds,
       isFavorited,
       toggleFavorite,

@@ -1,16 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { preconnect } from "react-dom";
 import { ArrowLeft } from "lucide-react";
 import { DesignDetailContent } from "@/components/DesignDetailContent";
+import { JsonLd } from "@/components/JsonLd";
 import { isValidUuid } from "@/lib/admin-helpers";
+import { isCloudinaryConfigured } from "@/lib/cloudinary";
 import { SITE_CONFIG } from "@/lib/config";
 import {
   DEFAULT_SIMILAR_LIMIT,
+  getCommentsEnabled,
   getDesignById,
   getPublicComments,
   getSimilarDesigns,
 } from "@/lib/feed";
+import { buildDesignJsonLd, getOgImageDescriptor } from "@/lib/seo";
 
 export const revalidate = 60;
 
@@ -21,22 +26,53 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   if (!isValidUuid(id)) {
-    return { title: "Design not found" };
+    return {
+      title: "Design not found",
+      robots: { index: false, follow: false },
+    };
   }
 
   const design = await getDesignById(id);
   if (!design) {
-    return { title: "Design not found" };
+    return {
+      title: "Design not found",
+      robots: { index: false, follow: false },
+    };
   }
 
   const title = design.title || design.categoryName;
+  const fullTitle = `${title} — ${SITE_CONFIG.studioName}`;
   const description =
     design.description ||
     `Handcrafted ${design.categoryName.toLowerCase()} by ${SITE_CONFIG.studioName}.`;
+  const ogImage = getOgImageDescriptor(
+    design.cloudinaryPublicId,
+    design.width,
+    design.height,
+    title
+  );
 
   return {
     title,
     description,
+    alternates: {
+      canonical: `/design/${design.id}`,
+    },
+    openGraph: {
+      type: "website",
+      locale: "en_IN",
+      siteName: SITE_CONFIG.studioName,
+      title: fullTitle,
+      description,
+      url: `/design/${design.id}`,
+      images: [ogImage],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: fullTitle,
+      description,
+      images: [ogImage.url],
+    },
   };
 }
 
@@ -50,9 +86,10 @@ export default async function DesignPage({
     notFound();
   }
 
-  const [design, similar, comments] = await Promise.all([
+  const [design, similar, commentsEnabled, comments] = await Promise.all([
     getDesignById(id),
     getSimilarDesigns(id, DEFAULT_SIMILAR_LIMIT),
+    getCommentsEnabled(),
     getPublicComments(id),
   ]);
 
@@ -60,8 +97,13 @@ export default async function DesignPage({
     notFound();
   }
 
+  if (isCloudinaryConfigured()) {
+    preconnect("https://res.cloudinary.com");
+  }
+
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
+      <JsonLd data={buildDesignJsonLd(design)} />
       <div className="mb-6 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
         <Link
           href="/"
@@ -86,7 +128,8 @@ export default async function DesignPage({
       <DesignDetailContent
         design={design}
         mode="page"
-        initialComments={comments}
+        commentsEnabled={commentsEnabled}
+        initialComments={commentsEnabled ? comments : []}
         initialSimilar={similar ?? []}
       />
     </main>

@@ -59,5 +59,6 @@ export interface AdminDashboardData {
   beforeAfter: AdminBeforeAfter;
   comments: AdminComment[];
   feedback: AdminFeedback[];
+  commentsEnabled: boolean;
   cloudinaryConfigured: boolean;
 }

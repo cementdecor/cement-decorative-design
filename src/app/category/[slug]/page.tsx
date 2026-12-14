@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { preconnect } from "react-dom";
 import { ArrowLeft } from "lucide-react";
 import { GalleryFeed } from "@/components/GalleryFeed";
+import { isCloudinaryConfigured } from "@/lib/cloudinary";
 import { SITE_CONFIG } from "@/lib/config";
 import { DEFAULT_FEED_LIMIT, getCategories, getFeedPage } from "@/lib/feed";
+import { DEFAULT_OG_IMAGE, getOgImageDescriptor } from "@/lib/seo";
 
 export const revalidate = 60;
 
@@ -24,12 +27,39 @@ export async function generateMetadata({
   const category = categories.find((c) => c.slug === normalized);
 
   if (!category) {
-    return { title: "Category" };
+    return {
+      title: "Category",
+      robots: { index: false, follow: false },
+    };
   }
+
+  const description = `Browse handcrafted ${category.name.toLowerCase()} by ${SITE_CONFIG.studioName}.`;
+  const fullTitle = `${category.name} — ${SITE_CONFIG.studioName}`;
+  const ogImage = category.coverPublicId
+    ? getOgImageDescriptor(category.coverPublicId, undefined, undefined, category.name)
+    : DEFAULT_OG_IMAGE;
 
   return {
     title: category.name,
-    description: `Browse handcrafted ${category.name.toLowerCase()} by ${SITE_CONFIG.studioName}.`,
+    description,
+    alternates: {
+      canonical: `/category/${category.slug}`,
+    },
+    openGraph: {
+      type: "website",
+      locale: "en_IN",
+      siteName: SITE_CONFIG.studioName,
+      title: fullTitle,
+      description,
+      url: `/category/${category.slug}`,
+      images: [ogImage],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: fullTitle,
+      description,
+      images: [ogImage.url],
+    },
   };
 }
 
@@ -54,6 +84,10 @@ export default async function CategoryPage({
   const category = categories.find((c) => c.slug === normalized);
   if (!category) {
     notFound();
+  }
+
+  if (initialFeed.items.length > 0 && isCloudinaryConfigured()) {
+    preconnect("https://res.cloudinary.com");
   }
 
   const totalCount = initialFeed.totalCount ?? initialFeed.items.length;

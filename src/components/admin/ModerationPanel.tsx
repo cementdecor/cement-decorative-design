@@ -1,8 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MessageSquare, MessagesSquare, Search, Trash2 } from "lucide-react";
-import { deleteCommentAction, deleteFeedbackAction } from "@/app/admin/actions";
+import {
+  deleteCommentAction,
+  deleteFeedbackAction,
+  setCommentsEnabledAction,
+} from "@/app/admin/actions";
 import { formatAdminDate, safeFeedThumbUrl } from "@/lib/admin-helpers";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { AdminComment, AdminFeedback } from "./types";
@@ -10,6 +14,7 @@ import type { AdminComment, AdminFeedback } from "./types";
 interface ModerationPanelProps {
   comments: AdminComment[];
   feedback: AdminFeedback[];
+  commentsEnabled: boolean;
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
 }
@@ -24,6 +29,7 @@ type DeleteTarget =
 export function ModerationPanel({
   comments,
   feedback,
+  commentsEnabled: initialCommentsEnabled,
   onSuccess,
   onError,
 }: ModerationPanelProps) {
@@ -31,6 +37,38 @@ export function ModerationPanel({
   const [searchQuery, setSearchQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
   const [deleting, setDeleting] = useState(false);
+  const [commentsEnabled, setCommentsEnabled] = useState(initialCommentsEnabled);
+  const [togglingComments, setTogglingComments] = useState(false);
+
+  useEffect(() => {
+    setCommentsEnabled(initialCommentsEnabled);
+  }, [initialCommentsEnabled]);
+
+  async function handleToggleComments() {
+    if (togglingComments) return;
+    const nextEnabled = !commentsEnabled;
+    setTogglingComments(true);
+    setCommentsEnabled(nextEnabled);
+    try {
+      const result = await setCommentsEnabledAction(nextEnabled);
+      if (!result.ok) {
+        setCommentsEnabled(!nextEnabled);
+        onError(result.error);
+        return;
+      }
+      setCommentsEnabled(result.commentsEnabled);
+      onSuccess(
+        result.commentsEnabled
+          ? "Public comments turned on across the site."
+          : "Public comments turned off across the site (Comments section hidden)."
+      );
+    } catch {
+      setCommentsEnabled(!nextEnabled);
+      onError("Could not update comment settings.");
+    } finally {
+      setTogglingComments(false);
+    }
+  }
 
   const q = searchQuery.trim().toLowerCase();
 
@@ -82,6 +120,52 @@ export function ModerationPanel({
 
   return (
     <div className="space-y-6">
+      {/* Global Public Comments Switch */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-5 shadow-2xs">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-lg font-semibold text-foreground">
+              Public comments
+            </h2>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                commentsEnabled
+                  ? "bg-whatsapp/15 text-whatsapp"
+                  : "bg-secondary text-muted-foreground"
+              }`}
+            >
+              {commentsEnabled ? "Enabled" : "Turned off"}
+            </span>
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            {commentsEnabled
+              ? "Visitors can read comments and sign in to post new comments on designs."
+              : "The Comments section is completely hidden on all design pages and modals. Existing comments stay saved below."}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={commentsEnabled}
+          aria-label="Toggle public comments"
+          disabled={togglingComments}
+          onClick={handleToggleComments}
+          className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 ${
+            commentsEnabled
+              ? "border-primary bg-primary"
+              : "border-border bg-secondary"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`inline-block size-5 transform rounded-full bg-card shadow-xs transition ${
+              commentsEnabled ? "translate-x-6" : "translate-x-1"
+            }`}
+          />
+        </button>
+      </div>
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 shadow-2xs">
         <div className="flex flex-wrap items-center gap-1.5">

@@ -103,6 +103,7 @@ export function FavoritesGrid({ initialItems }: FavoritesGridProps) {
         </div>
       ) : (
         <div className="mt-8">
+          <h2 className="sr-only">Saved designs</h2>
           <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
             {visibleItems.map((item) => (
               <DesignCard

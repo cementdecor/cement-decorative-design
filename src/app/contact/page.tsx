@@ -8,11 +8,27 @@ import {
   MessageCircle,
   Phone,
 } from "lucide-react";
+import { JsonLd } from "@/components/JsonLd";
 import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
+import { DEFAULT_OG_IMAGE, buildLocalBusinessJsonLd } from "@/lib/seo";
+
+const contactDescription = `Reach ${SITE_CONFIG.studioName} on WhatsApp, phone, or email for site visits, estimates, and custom decorative cement design work.`;
 
 export const metadata: Metadata = {
   title: "Contact",
-  description: `Reach ${SITE_CONFIG.studioName} on WhatsApp, phone, or email for site visits, estimates, and custom decorative cement design work.`,
+  description: contactDescription,
+  alternates: {
+    canonical: "/contact",
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    siteName: SITE_CONFIG.studioName,
+    title: `Contact — ${SITE_CONFIG.studioName}`,
+    description: contactDescription,
+    url: "/contact",
+    images: [DEFAULT_OG_IMAGE],
+  },
 };
 
 export default function ContactPage() {
@@ -20,6 +36,7 @@ export default function ContactPage() {
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-16">
+      <JsonLd data={buildLocalBusinessJsonLd()} />
       <Link
         href="/"
         className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition hover:text-foreground"

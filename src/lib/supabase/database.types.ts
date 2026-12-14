@@ -251,6 +251,24 @@ export type Database = {
         };
         Relationships: [];
       };
+      site_settings: {
+        Row: {
+          comments_enabled: boolean;
+          id: number;
+          updated_at: string;
+        };
+        Insert: {
+          comments_enabled?: boolean;
+          id?: number;
+          updated_at?: string;
+        };
+        Update: {
+          comments_enabled?: boolean;
+          id?: number;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       public_comments: {

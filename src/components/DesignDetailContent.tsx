@@ -15,6 +15,7 @@ import {
   Heart,
   Link2,
   Loader2,
+  Maximize2,
   MessageCircle,
   MessageSquare,
   Send,
@@ -27,6 +28,7 @@ import {
   deleteOwnCommentAction,
 } from "@/app/actions/interactions";
 import { DesignCard } from "@/components/DesignCard";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import { useViewer } from "@/components/ViewerProvider";
 import {
   MAX_COMMENT_LENGTH,
@@ -42,6 +44,7 @@ import { createClient } from "@/lib/supabase/client";
 interface DesignDetailContentProps {
   design: FeedImageItem;
   mode: "modal" | "page";
+  commentsEnabled?: boolean;
   initialComments?: PublicComment[];
   initialSimilar?: FeedImageItem[];
   onSelectDesign?: (item: FeedImageItem) => void;
@@ -52,13 +55,29 @@ interface DesignDetailContentProps {
 export function DesignDetailContent({
   design,
   mode,
+  commentsEnabled: commentsEnabledProp,
   initialComments,
   initialSimilar,
   onSelectDesign,
   onNavigateAway,
   onClose,
 }: DesignDetailContentProps) {
-  const { user, isFavorited, toggleFavorite, openAuthModal } = useViewer();
+  const {
+    user,
+    commentsEnabled: viewerCommentsEnabled,
+    setCommentsEnabled: setViewerCommentsEnabled,
+    isFavorited,
+    toggleFavorite,
+    openAuthModal,
+  } = useViewer();
+  const [commentsEnabled, setCommentsEnabled] = useState(
+    () => commentsEnabledProp ?? viewerCommentsEnabled
+  );
+  const fallbackCommentsEnabledRef = useRef(
+    commentsEnabledProp ?? viewerCommentsEnabled
+  );
+  fallbackCommentsEnabledRef.current =
+    commentsEnabledProp ?? viewerCommentsEnabled;
   const favorited = isFavorited(design.id);
 
   const thumbUrl = design.thumbUrl ?? safeFeedThumbUrl(design.cloudinaryPublicId);
@@ -66,6 +85,7 @@ export function DesignDetailContent({
 
   const [hdLoaded, setHdLoaded] = useState(false);
   const [hdError, setHdError] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const hdImgRef = useRef<HTMLImageElement>(null);
 
   const [shareUrl, setShareUrl] = useState(
@@ -124,7 +144,13 @@ export function DesignDetailContent({
     }
   }, [design.id, initialSimilar]);
 
-  // Fetch public_comments in modal mode when opening a card.
+  useEffect(() => {
+    if (mode === "page") {
+      setCommentsEnabled(commentsEnabledProp ?? viewerCommentsEnabled);
+    }
+  }, [mode, commentsEnabledProp, viewerCommentsEnabled]);
+
+  // Fetch public_comments and live site_settings in modal mode when opening a card.
   useEffect(() => {
     if (mode !== "modal") return;
 
@@ -141,48 +167,64 @@ export function DesignDetailContent({
     setCommentsLoading(true);
     const supabase = createClient();
 
-    supabase
-      .from("public_comments")
-      .select("id, image_id, display_name, body, created_at")
-      .eq("image_id", design.id)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(100)
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) {
-          setComments([]);
-        } else {
-          const parsed: PublicComment[] = (data ?? [])
-            .filter(
-              (
-                row
-              ): row is typeof row & {
-                id: string;
-                image_id: string;
-                body: string;
-                created_at: string;
-              } =>
-                Boolean(
-                  row.id && row.image_id && row.body !== null && row.created_at
-                )
-            )
-            .map((row) => ({
-              id: row.id,
-              imageId: row.image_id,
-              displayName: getSanitizedDisplayName(row.display_name, "Guest"),
-              body: row.body,
-              createdAt: row.created_at,
-            }));
-          setComments(parsed);
-        }
-        setCommentsLoading(false);
-      });
+    Promise.all([
+      supabase
+        .from("site_settings")
+        .select("comments_enabled")
+        .eq("id", 1)
+        .maybeSingle(),
+      supabase
+        .from("public_comments")
+        .select("id, image_id, display_name, body, created_at")
+        .eq("image_id", design.id)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(100),
+    ]).then(([settingsRes, commentsRes]) => {
+      if (!active) return;
+
+      const liveEnabled =
+        settingsRes.error || !settingsRes.data
+          ? fallbackCommentsEnabledRef.current
+          : settingsRes.data.comments_enabled;
+      setCommentsEnabled(liveEnabled);
+      if (!settingsRes.error && settingsRes.data) {
+        setViewerCommentsEnabled(liveEnabled);
+      }
+
+      if (!liveEnabled || commentsRes.error) {
+        setComments([]);
+      } else {
+        const parsed: PublicComment[] = (commentsRes.data ?? [])
+          .filter(
+            (
+              row
+            ): row is typeof row & {
+              id: string;
+              image_id: string;
+              body: string;
+              created_at: string;
+            } =>
+              Boolean(
+                row.id && row.image_id && row.body !== null && row.created_at
+              )
+          )
+          .map((row) => ({
+            id: row.id,
+            imageId: row.image_id,
+            displayName: getSanitizedDisplayName(row.display_name, "Guest"),
+            body: row.body,
+            createdAt: row.created_at,
+          }));
+        setComments(parsed);
+      }
+      setCommentsLoading(false);
+    });
 
     return () => {
       active = false;
     };
-  }, [design.id, mode]);
+  }, [design.id, mode, setViewerCommentsEnabled]);
 
   // Check which comments on this design the signed-in user can delete (RLS-filtered).
   useEffect(() => {
@@ -474,48 +516,63 @@ export function DesignDetailContent({
         <div
           className={`relative flex items-center justify-center bg-secondary/35 p-3 sm:p-5 lg:p-6 ${maxHeightVarClass}`}
         >
-          <div
-            className="relative overflow-hidden rounded-xl bg-muted shadow-soft"
-            style={imageBoxStyle}
-          >
-            {thumbUrl ? (
-              <>
+          {thumbUrl ? (
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              aria-label={`View ${designTitle} full screen`}
+              className="group/stage relative block cursor-zoom-in overflow-hidden rounded-xl bg-muted text-left shadow-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              style={imageBoxStyle}
+            >
+              <img
+                src={thumbUrl}
+                alt={altText}
+                width={design.width}
+                height={design.height}
+                decoding="async"
+                className="h-full w-full object-cover"
+              />
+              {hdUrl && !hdError && (
                 <img
-                  src={thumbUrl}
+                  key={hdUrl}
+                  ref={hdImgRef}
+                  src={hdUrl}
                   alt={altText}
                   width={design.width}
                   height={design.height}
                   decoding="async"
-                  className="h-full w-full object-cover"
+                  onLoad={() => setHdLoaded(true)}
+                  onError={() => setHdError(true)}
+                  className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+                    hdLoaded ? "opacity-100" : "opacity-0"
+                  }`}
                 />
-                {hdUrl && !hdError && (
-                  <img
-                    key={hdUrl}
-                    ref={hdImgRef}
-                    src={hdUrl}
-                    alt={altText}
-                    width={design.width}
-                    height={design.height}
-                    decoding="async"
-                    onLoad={() => setHdLoaded(true)}
-                    onError={() => setHdError(true)}
-                    className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
-                      hdLoaded ? "opacity-100" : "opacity-0"
-                    }`}
-                  />
-                )}
-              </>
-            ) : (
+              )}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex size-8 items-center justify-center rounded-full bg-black/55 text-white opacity-85 shadow-2xs backdrop-blur-xs transition group-hover/stage:scale-105 group-hover/stage:opacity-100 sm:opacity-0 sm:group-hover/stage:opacity-100 sm:group-focus-visible/stage:opacity-100"
+              >
+                <Maximize2 className="size-3.5" />
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-black/[0.06]"
+              />
+            </button>
+          ) : (
+            <div
+              className="relative overflow-hidden rounded-xl bg-muted shadow-soft"
+              style={imageBoxStyle}
+            >
               <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#efefef] to-[#e3e1dc] p-6 text-center text-sm text-muted-foreground">
                 Preview unavailable
               </div>
-            )}
-
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-black/[0.06]"
-            />
-          </div>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-black/[0.06]"
+              />
+            </div>
+          )}
         </div>
 
         {/* Right: Title, Actions & Comments */}
@@ -559,7 +616,7 @@ export function DesignDetailContent({
                   type="button"
                   onClick={handleFavoriteClick}
                   aria-pressed={favorited}
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition sm:px-3.5 ${
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition sm:px-3.5 ${
                     favorited
                       ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90"
                       : "border border-input bg-background text-foreground shadow-2xs hover:bg-accent"
@@ -577,7 +634,7 @@ export function DesignDetailContent({
                   href={whatsappShareUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-whatsapp px-3 text-xs font-medium text-whatsapp-foreground shadow-2xs transition hover:brightness-95 sm:px-3.5"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-whatsapp px-2.5 text-xs font-medium text-whatsapp-foreground shadow-2xs transition hover:brightness-95 sm:px-3.5"
                 >
                   <MessageCircle className="size-3.5" />
                   <span>WhatsApp</span>
@@ -586,7 +643,7 @@ export function DesignDetailContent({
                 <button
                   type="button"
                   onClick={copyLinkToClipboard}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-input bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:px-3.5"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:px-3.5"
                 >
                   {copied ? (
                     <>
@@ -637,10 +694,11 @@ export function DesignDetailContent({
             </div>
 
             {/* Comments Section */}
-            <section
-              aria-labelledby={`comments-heading-${design.id}`}
-              className="border-t border-border pt-5"
-            >
+            {commentsEnabled && (
+              <section
+                aria-labelledby={`comments-heading-${design.id}`}
+                className="border-t border-border pt-5"
+              >
               <div className="flex items-center justify-between gap-2">
                 <h2
                   id={`comments-heading-${design.id}`}
@@ -778,6 +836,7 @@ export function DesignDetailContent({
                 )}
               </div>
             </section>
+            )}
           </div>
         </div>
       </div>
@@ -841,6 +900,16 @@ export function DesignDetailContent({
           )}
         </section>
       )}
+      <ImageLightbox
+        open={lightboxOpen}
+        src={hdUrl && !hdError ? hdUrl : thumbUrl}
+        fallbackSrc={thumbUrl}
+        alt={altText}
+        width={design.width}
+        height={design.height}
+        title={designTitle}
+        onClose={() => setLightboxOpen(false)}
+      />
     </div>
   );
 }

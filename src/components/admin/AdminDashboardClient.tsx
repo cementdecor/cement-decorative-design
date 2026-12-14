@@ -150,6 +150,7 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
           </dd>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             {data.stats.totalComments} comments · {data.stats.totalFeedback} feedback
+            {!data.commentsEnabled && " · Comments off"}
           </p>
         </div>
       </dl>
@@ -289,6 +290,7 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
             <ModerationPanel
               comments={data.comments}
               feedback={data.feedback}
+              commentsEnabled={data.commentsEnabled}
               onSuccess={handleSuccess}
               onError={handleError}
             />

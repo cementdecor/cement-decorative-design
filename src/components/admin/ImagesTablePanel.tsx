@@ -160,7 +160,7 @@ export function ImagesTablePanel({
   return (
     <section
       aria-labelledby="design-catalog-heading"
-      className="rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
+      className="min-w-0 rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

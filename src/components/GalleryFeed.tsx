@@ -8,6 +8,7 @@ import { DetailModal } from "@/components/DetailModal";
 import type { FeedImageItem, FeedPage } from "@/lib/feed";
 
 const SEARCH_DEBOUNCE_MS = 320;
+const AUTO_INFINITE_SCROLL_PAGES = 2;
 
 interface GalleryFeedProps {
   initialItems: FeedImageItem[];
@@ -263,9 +264,11 @@ export function GalleryFeed({
     }
   }, [categorySlug, loadedIds, searching]);
 
+  const canAutoLoadMore = pages.length < AUTO_INFINITE_SCROLL_PAGES;
+
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !nextCursor || searching || error) return;
+    if (!el || !nextCursor || searching || error || !canAutoLoadMore) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -273,12 +276,12 @@ export function GalleryFeed({
           void loadMore();
         }
       },
-      { rootMargin: "320px 0px" }
+      { rootMargin: "120px 0px" }
     );
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [nextCursor, searching, error, loadMore]);
+  }, [nextCursor, searching, error, canAutoLoadMore, loadMore]);
 
   function handleClearSearch() {
     if (debounceTimerRef.current) {
@@ -424,24 +427,19 @@ export function GalleryFeed({
         </div>
       )}
 
-      {/* Infinite Scroll Sentinel & Status */}
+      {/* Load More Button & Infinite Scroll Sentinel */}
       {nextCursor && !searching && (
-        <div className="mt-6 flex flex-col items-center gap-3">
-          <div ref={sentinelRef} aria-hidden="true" className="h-2 w-full" />
-          {loadingMore ? (
-            <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              Loading more designs…
-            </p>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void loadMore()}
-              className="inline-flex h-9 items-center rounded-full border border-input bg-card px-5 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent"
-            >
-              Load more designs
-            </button>
-          )}
+        <div className="mt-8 flex flex-col items-center gap-3">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={() => void loadMore()}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input bg-card px-6 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            {loadingMore && <Loader2 className="size-4 animate-spin" />}
+            <span>{loadingMore ? "Loading more designs…" : "Load more designs"}</span>
+          </button>
+          <div ref={sentinelRef} aria-hidden="true" className="mt-6 h-2 w-full" />
         </div>
       )}
 

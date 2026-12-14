@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { preconnect } from "react-dom";
 import { ArrowDown, MessageCircle } from "lucide-react";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import { CategoryCarousel } from "@/components/CategoryCarousel";
 import { GalleryFeed } from "@/components/GalleryFeed";
+import { JsonLd } from "@/components/JsonLd";
+import { isCloudinaryConfigured } from "@/lib/cloudinary";
+import { safeHdUrl } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
 import {
   DEFAULT_FEED_LIMIT,
@@ -12,8 +17,49 @@ import {
   getSiteStats,
   type FeedImageItem,
 } from "@/lib/feed";
+import {
+  DEFAULT_OG_IMAGE,
+  buildLocalBusinessJsonLd,
+  getOgImageDescriptor,
+} from "@/lib/seo";
 
 export const revalidate = 60;
+
+export async function generateMetadata(): Promise<Metadata> {
+  const initialFeed = await getFeedPage({ limit: DEFAULT_FEED_LIMIT });
+  const leadItem = pickHeroShowcase(initialFeed.items)[0];
+  const ogImage = leadItem
+    ? getOgImageDescriptor(
+        leadItem.cloudinaryPublicId,
+        leadItem.width,
+        leadItem.height,
+        leadItem.title || SITE_CONFIG.studioName
+      )
+    : DEFAULT_OG_IMAGE;
+
+  const title = `${SITE_CONFIG.studioName} — Ceilings, pillars, walls, murals & elevations`;
+
+  return {
+    alternates: {
+      canonical: "/",
+    },
+    openGraph: {
+      type: "website",
+      locale: "en_IN",
+      siteName: SITE_CONFIG.studioName,
+      title,
+      description: SITE_CONFIG.tagline,
+      url: "/",
+      images: [ogImage],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description: SITE_CONFIG.tagline,
+      images: [ogImage.url],
+    },
+  };
+}
 
 const HERO_FALLBACK_FRAMES = [
   {
@@ -64,8 +110,13 @@ export default async function HomePage() {
 
   const heroItems = pickHeroShowcase(initialFeed.items);
 
+  if (heroItems.length > 0 && isCloudinaryConfigured()) {
+    preconnect("https://res.cloudinary.com");
+  }
+
   return (
     <main className="w-full overflow-x-clip">
+      <JsonLd data={buildLocalBusinessJsonLd(categories)} />
       {/* Split Architectural Hero */}
       <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 pt-10 pb-4 sm:px-6 sm:pt-16 lg:grid-cols-[1fr_1.05fr] lg:gap-16">
         <div className="min-w-0">
@@ -141,8 +192,11 @@ export default async function HomePage() {
             const aspectClass = isPrimary
               ? "col-span-2 aspect-[16/10]"
               : "aspect-[5/4]";
+            const heroImageUrl = item
+              ? (safeHdUrl(item.cloudinaryPublicId) ?? item.thumbUrl)
+              : null;
 
-            if (item?.thumbUrl) {
+            if (item && heroImageUrl) {
               const badgeContent = item.title
                 ? `${item.categoryName} · ${item.title}`
                 : item.categoryName;
@@ -158,7 +212,7 @@ export default async function HomePage() {
                   className={`group relative ${aspectClass} w-full overflow-hidden rounded-xl border border-border/70 bg-muted shadow-soft`}
                 >
                   <img
-                    src={item.thumbUrl}
+                    src={heroImageUrl}
                     alt={item.title || `${item.categoryName} showcase`}
                     width={item.width}
                     height={item.height}
