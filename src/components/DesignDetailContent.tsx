@@ -601,6 +601,7 @@ export function DesignDetailContent({
                     <Link
                       key={tag}
                       href={`/?q=${encodeURIComponent(tag)}`}
+                      prefetch={false}
                       onClick={(e) => handleTagClick(e, tag)}
                       className="rounded-full border border-border bg-background px-2.5 py-0.5 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
                     >
@@ -861,6 +862,7 @@ export function DesignDetailContent({
             {design.categorySlug && (
               <Link
                 href={`/category/${design.categorySlug}`}
+                prefetch={false}
                 onClick={onNavigateAway}
                 className="text-xs font-medium text-muted-foreground underline underline-offset-4 transition hover:text-foreground"
               >

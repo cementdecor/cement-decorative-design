@@ -29,6 +29,7 @@ export async function Footer() {
               <li key={cat.slug}>
                 <Link
                   href={`/category/${cat.slug}`}
+                  prefetch={false}
                   className="transition hover:text-foreground"
                 >
                   {cat.name}
@@ -36,7 +37,7 @@ export async function Footer() {
               </li>
             ))}
             <li>
-              <Link href="/favorites" className="transition hover:text-foreground">
+              <Link href="/favorites" prefetch={false} className="transition hover:text-foreground">
                 Favorites
               </Link>
             </li>
@@ -98,7 +99,7 @@ export async function Footer() {
           </h2>
           <ul className="mt-4 space-y-2.5 text-sm text-muted-foreground">
             <li>
-              <Link href="/contact" className="transition hover:text-foreground">
+              <Link href="/contact" prefetch={false} className="transition hover:text-foreground">
                 Contact
               </Link>
             </li>
@@ -112,12 +113,12 @@ export async function Footer() {
               </a>
             </li>
             <li>
-              <Link href="/privacy" className="transition hover:text-foreground">
+              <Link href="/privacy" prefetch={false} className="transition hover:text-foreground">
                 Privacy
               </Link>
             </li>
             <li>
-              <Link href="/terms" className="transition hover:text-foreground">
+              <Link href="/terms" prefetch={false} className="transition hover:text-foreground">
                 Terms
               </Link>
             </li>

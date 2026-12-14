@@ -204,6 +204,7 @@ export default async function HomePage() {
               return (
                 <Link
                   key={item.id}
+                  prefetch={false}
                   href={
                     item.categorySlug
                       ? `/category/${item.categorySlug}`

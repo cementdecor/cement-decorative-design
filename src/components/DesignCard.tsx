@@ -56,6 +56,7 @@ export function DesignCard({
       >
         <Link
           href={designHref}
+          prefetch={false}
           onClick={handleCardClick}
           className="block h-full w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           aria-label={`View ${displayTitle}`}
@@ -107,6 +108,7 @@ export function DesignCard({
         <h3 className="font-sans text-sm leading-snug font-semibold tracking-normal text-foreground">
           <Link
             href={designHref}
+            prefetch={false}
             onClick={handleCardClick}
             className="transition hover:text-muted-foreground"
           >
@@ -117,6 +119,7 @@ export function DesignCard({
           {!hideCategoryLink && item.categorySlug ? (
             <Link
               href={`/category/${item.categorySlug}`}
+              prefetch={false}
               className="transition hover:text-foreground"
             >
               {item.categoryName}

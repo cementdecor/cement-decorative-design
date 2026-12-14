@@ -85,6 +85,7 @@ export function CategoryCarousel({ categories }: CategoryCarouselProps) {
           <li key={cat.id} className="w-[62%] shrink-0 snap-start sm:w-64">
             <Link
               href={`/category/${cat.slug}`}
+              prefetch={false}
               className="group relative block aspect-[4/5] overflow-hidden rounded-xl bg-muted shadow-soft"
             >
               {cat.coverThumbUrl ? (

@@ -209,6 +209,7 @@ export function Header({ categories }: HeaderProps) {
 
               <Link
                 href="/favorites"
+                prefetch={false}
                 onClick={() => setAboutOpen(false)}
                 className={`inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:min-w-9 sm:px-2 lg:px-3 ${
                   isFavorites
