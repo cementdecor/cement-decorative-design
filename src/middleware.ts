@@ -30,6 +30,25 @@ function copyRefreshedCookies(source: NextResponse, target: NextResponse) {
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
+  // Fast reject unauthenticated /admin or /api/admin requests before initializing Supabase client.
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));
+
+  if (!hasAuthCookie) {
+    if (pathname.startsWith("/api/admin")) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 },
+      );
+    }
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    loginUrl.search = "";
+    loginUrl.searchParams.set("next", `${pathname}${search}`);
+    return NextResponse.redirect(loginUrl);
+  }
+
   // Skip all auth/session checks on public read-only routes (/, /category/*, /design/*, /contact, etc.).
   if (!requiresSessionMiddleware(pathname)) {
     return NextResponse.next();
@@ -123,11 +142,5 @@ export const config = {
     "/admin/:path*",
     "/api/admin",
     "/api/admin/:path*",
-    "/favorites",
-    "/favorites/:path*",
-    "/login",
-    "/login/:path*",
-    "/auth/callback",
-    "/auth/callback/:path*",
   ],
 };

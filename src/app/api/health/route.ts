@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createPublicClient } from "@/lib/supabase/public";
+import { pingDatabaseRest } from "@/lib/supabase/postgrest";
 
 export const dynamic = "force-dynamic";
 
@@ -8,63 +8,20 @@ const NO_STORE_HEADERS = {
 } as const;
 
 export async function GET() {
-  const supabase = createPublicClient();
-  if (!supabase) {
-    console.error(
-      JSON.stringify({
-        route: "/api/health",
-        status: "unhealthy",
-        reason: "supabase_not_configured",
-      })
-    );
+  const result = await pingDatabaseRest();
+  if (!result.ok) {
     return NextResponse.json(
-      { ok: false, status: "unhealthy" },
-      { status: 503, headers: NO_STORE_HEADERS }
+      { ok: false, status: "unhealthy", error: result.message },
+      { status: result.status === 500 ? 503 : result.status, headers: NO_STORE_HEADERS },
     );
   }
 
-  try {
-    const { error } = await supabase
-      .from("categories")
-      .select("id")
-      .limit(1);
-
-    if (error) {
-      console.error(
-        JSON.stringify({
-          route: "/api/health",
-          status: "unhealthy",
-          reason: "supabase_query_failed",
-          code: error.code ?? null,
-          message: error.message,
-        })
-      );
-      return NextResponse.json(
-        { ok: false, status: "unhealthy" },
-        { status: 503, headers: NO_STORE_HEADERS }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        ok: true,
-        status: "healthy",
-        timestamp: new Date().toISOString(),
-      },
-      { status: 200, headers: NO_STORE_HEADERS }
-    );
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        route: "/api/health",
-        status: "unhealthy",
-        reason: "unexpected_error",
-        error: err instanceof Error ? err.message : String(err),
-      })
-    );
-    return NextResponse.json(
-      { ok: false, status: "unhealthy" },
-      { status: 503, headers: NO_STORE_HEADERS }
-    );
-  }
+  return NextResponse.json(
+    {
+      ok: true,
+      status: "healthy",
+      timestamp: new Date().toISOString(),
+    },
+    { status: 200, headers: NO_STORE_HEADERS },
+  );
 }

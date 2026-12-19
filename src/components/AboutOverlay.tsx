@@ -12,6 +12,7 @@ import {
   User,
 } from "lucide-react";
 import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
+import { acquireBackgroundScrollLock } from "@/lib/scroll-lock";
 
 interface AboutCategoryLink {
   name: string;
@@ -36,9 +37,9 @@ export function AboutOverlay({
   useEffect(() => {
     if (!open) return;
 
-    const rootEl = document.documentElement;
-    const previousOverflowY = rootEl.style.overflowY;
-    rootEl.style.overflowY = "hidden";
+    const releaseScrollLock = acquireBackgroundScrollLock(
+      Symbol("about-overlay"),
+    );
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -48,7 +49,7 @@ export function AboutOverlay({
 
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      rootEl.style.overflowY = previousOverflowY;
+      releaseScrollLock();
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [open, onBack]);
@@ -65,11 +66,11 @@ export function AboutOverlay({
       aria-modal="true"
       aria-labelledby="about-studio-title"
       style={{ top: `${topOffset}px` }}
-      className="fixed inset-x-0 bottom-0 z-[35] overflow-y-auto bg-background"
+      className="no-scrollbar fixed inset-x-0 bottom-0 z-[35] overflow-y-auto bg-background"
     >
-      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
+      <div className="mx-auto max-w-4xl px-4 py-4 sm:px-6 sm:py-5">
         {/* Top Navigation Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -95,24 +96,24 @@ export function AboutOverlay({
         </div>
 
         {/* Studio Heading */}
-        <div className="mt-8">
+        <div className="mt-4 sm:mt-5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
             About the studio &amp; artisan
           </p>
           <h1
             id="about-studio-title"
-            className="mt-2 font-display text-3xl font-semibold text-foreground sm:text-4xl"
+            className="mt-1 font-display text-2xl font-semibold text-foreground sm:text-3xl"
           >
             {SITE_CONFIG.studioName}
           </h1>
-          <p className="mt-2 text-base text-muted-foreground">
+          <p className="mt-1 text-sm text-muted-foreground sm:text-[15px]">
             {SITE_CONFIG.tagline}
           </p>
         </div>
 
         {/* Artisan Profile & Story Card */}
-        <div className="mt-8 rounded-2xl border border-border bg-card p-6 shadow-soft sm:p-8">
-          <div className="grid gap-8 sm:grid-cols-[210px_1fr] sm:items-start">
+        <div className="mt-4 rounded-2xl border border-border bg-card p-5 shadow-soft sm:mt-5 sm:p-6">
+          <div className="grid gap-6 sm:grid-cols-[200px_1fr] sm:items-start">
             {/* Artisan Card */}
             <div className="flex flex-col items-center text-center sm:items-stretch sm:text-left">
               {hasPortrait ? (
@@ -164,17 +165,17 @@ export function AboutOverlay({
 
             {/* Bio & Specialties */}
             <div className="min-w-0">
-              <div className="space-y-4 text-sm leading-relaxed text-muted-foreground sm:text-[15px]">
+              <div className="space-y-3 text-sm leading-relaxed text-muted-foreground sm:text-[14.5px]">
                 {SITE_CONFIG.artisan.bioParagraphs.map((paragraph, i) => (
                   <p key={i}>{paragraph}</p>
                 ))}
               </div>
 
-              <div className="mt-7 border-t border-border pt-6">
+              <div className="mt-5 border-t border-border pt-4">
                 <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-foreground">
                   Specialties
                 </h2>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   {categories.map((cat) => (
                     <Link
                       key={cat.slug}
@@ -188,7 +189,7 @@ export function AboutOverlay({
                 </div>
               </div>
 
-              <div className="mt-7 flex flex-wrap items-center gap-2.5 border-t border-border pt-6">
+              <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-border pt-4">
                 <a
                   href={waUrl}
                   target="_blank"

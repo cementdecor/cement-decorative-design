@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Heart,
   Home,
-  Landmark,
   LogOut,
   Phone,
   Search,
@@ -18,6 +17,10 @@ import {
 import { AboutOverlay } from "@/components/AboutOverlay";
 import { useViewer } from "@/components/ViewerProvider";
 import { SITE_CONFIG } from "@/lib/config";
+import {
+  MAX_SEARCH_QUERY_LENGTH,
+  normalizeSearchInput,
+} from "@/lib/search";
 
 interface HeaderProps {
   categories?: readonly { name: string; slug: string }[];
@@ -33,6 +36,16 @@ export function Header({ categories }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const isPopNavRef = useRef(false);
+  const prevPathnameRef = useRef(pathname);
+
+  useEffect(() => {
+    function handlePopState() {
+      isPopNavRef.current = true;
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   useEffect(() => {
     const el = headerRef.current;
@@ -65,15 +78,42 @@ export function Header({ categories }: HeaderProps) {
     setMenuOpen(false);
     setAboutOpen(false);
     if (pathname === "/") {
-      const urlQuery =
-        new URLSearchParams(window.location.search).get("q") ?? "";
+      const urlQuery = normalizeSearchInput(
+        new URLSearchParams(window.location.search).get("q"),
+      );
       setQuery(urlQuery);
+    }
+
+    const routeChanged = prevPathnameRef.current !== pathname;
+    prevPathnameRef.current = pathname;
+
+    if (routeChanged) {
+      const shouldRestorePop = isPopNavRef.current;
+      isPopNavRef.current = false;
+
+      if (!shouldRestorePop && !window.location.hash) {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+        const raf = requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+        });
+        const timer = window.setTimeout(() => {
+          if (!window.location.hash) {
+            window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+          }
+        }, 60);
+        return () => {
+          cancelAnimationFrame(raf);
+          window.clearTimeout(timer);
+        };
+      }
     }
   }, [pathname]);
 
   useEffect(() => {
     function onSearchSync(event: Event) {
-      const nextValue = (event as CustomEvent<string>).detail ?? "";
+      const nextValue = normalizeSearchInput(
+        (event as CustomEvent<string>).detail,
+      );
       setQuery(nextValue);
     }
     window.addEventListener("cdd:search-sync", onSearchSync);
@@ -124,7 +164,7 @@ export function Header({ categories }: HeaderProps) {
       if (query) {
         setQuery("");
         window.dispatchEvent(
-          new CustomEvent("cdd:search-submit", { detail: "" })
+          new CustomEvent("cdd:search-submit", { detail: "" }),
         );
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -134,19 +174,23 @@ export function Header({ categories }: HeaderProps) {
   }
 
   function handleSearchChange(nextValue: string) {
-    setQuery(nextValue);
+    const clamped = normalizeSearchInput(nextValue);
+    setQuery(clamped);
+    if (clamped) {
+      setAboutOpen(false);
+    }
     if (pathname === "/") {
-      window.dispatchEvent(new CustomEvent("cdd:search", { detail: nextValue }));
+      window.dispatchEvent(new CustomEvent("cdd:search", { detail: clamped }));
     }
   }
 
   function handleSearchSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setAboutOpen(false);
-    const trimmed = query.trim();
+    const trimmed = normalizeSearchInput(query).trim();
     if (pathname === "/") {
       window.dispatchEvent(
-        new CustomEvent("cdd:search-submit", { detail: trimmed })
+        new CustomEvent("cdd:search-submit", { detail: trimmed }),
       );
       return;
     }
@@ -161,10 +205,10 @@ export function Header({ categories }: HeaderProps) {
     <>
       <header
         ref={headerRef}
-        className="sticky top-0 z-40 w-full border-b border-border bg-background/80 backdrop-blur-md"
+        className="sticky top-0 z-40 w-full border-b border-border bg-background/85 backdrop-blur-md"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-2 gap-y-2.5 px-3 py-2.5 sm:gap-x-4 sm:px-6 sm:py-3">
-          <div className="flex w-full items-center justify-between gap-2 md:contents">
+          <div className="relative z-30 flex w-full items-center justify-between gap-2 md:contents">
             {/* Left: Studio mark & name (toggles About overlay) */}
             <button
               type="button"
@@ -175,28 +219,42 @@ export function Header({ categories }: HeaderProps) {
               aria-label={`About ${SITE_CONFIG.studioName}`}
               title={`About ${SITE_CONFIG.studioName}`}
             >
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground sm:size-9">
-                <Landmark className="size-3.5 sm:size-4" />
+              <span className="flex size-8 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-border/70 sm:size-9">
+                <img
+                  src="/assets/logo.png"
+                  alt=""
+                  width={36}
+                  height={36}
+                  decoding="async"
+                  className="size-full object-cover"
+                />
               </span>
-              <span className="font-display text-[0.8125rem] leading-[1.12] font-semibold text-foreground sm:text-lg">
+              <span className="max-w-[7.25rem] min-[360px]:max-w-[9.5rem] font-display text-xs min-[360px]:text-[0.8125rem] leading-[1.12] font-semibold text-foreground sm:max-w-none sm:text-lg">
                 {SITE_CONFIG.studioName}
               </span>
             </button>
 
             {/* Right Navigation */}
-            <nav aria-label="Main" className="flex shrink-0 items-center gap-0.5 md:order-3 md:ml-auto">
+            <nav
+              aria-label="Main"
+              className="flex shrink-0 items-center gap-0.5 min-[360px]:gap-1 md:order-3 md:ml-auto"
+            >
               <Link
                 href="/"
                 onClick={() => {
                   setAboutOpen(false);
-                  if (pathname === "/" && query) {
-                    setQuery("");
-                    window.dispatchEvent(
-                      new CustomEvent("cdd:search-submit", { detail: "" })
-                    );
+                  setMenuOpen(false);
+                  if (pathname === "/") {
+                    if (query) {
+                      setQuery("");
+                      window.dispatchEvent(
+                        new CustomEvent("cdd:search-submit", { detail: "" }),
+                      );
+                    }
+                    window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
                   }
                 }}
-                className={`inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:min-w-9 sm:px-2 lg:px-3 ${
+                className={`inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
                   isHome
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -210,8 +268,14 @@ export function Header({ categories }: HeaderProps) {
               <Link
                 href="/favorites"
                 prefetch={false}
-                onClick={() => setAboutOpen(false)}
-                className={`inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:min-w-9 sm:px-2 lg:px-3 ${
+                onClick={() => {
+                  setAboutOpen(false);
+                  setMenuOpen(false);
+                  if (pathname === "/favorites") {
+                    window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+                  }
+                }}
+                className={`inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
                   isFavorites
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -224,8 +288,14 @@ export function Header({ categories }: HeaderProps) {
 
               <Link
                 href="/contact"
-                onClick={() => setAboutOpen(false)}
-                className={`inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:min-w-9 sm:px-2 lg:px-3 ${
+                onClick={() => {
+                  setAboutOpen(false);
+                  setMenuOpen(false);
+                  if (pathname === "/contact") {
+                    window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+                  }
+                }}
+                className={`inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
                   isContact
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -237,14 +307,17 @@ export function Header({ categories }: HeaderProps) {
               </Link>
 
               {user ? (
-                <div ref={menuRef} className="relative ml-1 sm:ml-1.5">
+                <div ref={menuRef} className="relative z-50 ml-0.5 sm:ml-1.5">
                   <button
                     type="button"
-                    onClick={() => setMenuOpen((prev) => !prev)}
+                    onClick={() => {
+                      setAboutOpen(false);
+                      setMenuOpen((prev) => !prev);
+                    }}
                     aria-expanded={menuOpen}
                     aria-haspopup="menu"
                     aria-label="Account menu"
-                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-border bg-card px-2 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:h-9 sm:px-3.5"
+                    className="inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full border border-border bg-card px-0 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:h-9 sm:w-auto sm:px-3.5"
                   >
                     <User className="size-4 shrink-0" />
                     <span className="hidden max-w-24 truncate sm:inline">
@@ -256,7 +329,7 @@ export function Header({ categories }: HeaderProps) {
                   {menuOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 mt-2 w-52 rounded-xl border border-border bg-card p-1.5 shadow-soft"
+                      className="absolute right-0 top-full z-50 mt-2 w-52 rounded-xl border border-border bg-card p-1.5 shadow-soft"
                     >
                       <div className="border-b border-border px-3 py-2">
                         <p className="truncate text-xs font-semibold text-foreground">
@@ -272,6 +345,7 @@ export function Header({ categories }: HeaderProps) {
                       <Link
                         href="/favorites"
                         role="menuitem"
+                        prefetch={false}
                         onClick={() => setMenuOpen(false)}
                         className="mt-1 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-foreground transition hover:bg-accent"
                       >
@@ -307,10 +381,11 @@ export function Header({ categories }: HeaderProps) {
                 <button
                   type="button"
                   onClick={() => {
+                    setAboutOpen(false);
                     if (pathname !== "/login") openAuthModal();
                   }}
                   aria-label="Sign in"
-                  className="ml-1 inline-flex size-8 items-center justify-center gap-1.5 rounded-full bg-primary px-0 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 sm:ml-1.5 sm:size-9 sm:w-auto sm:px-4"
+                  className="ml-0.5 inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full bg-primary px-0 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 sm:ml-1.5 sm:h-9 sm:w-auto sm:px-4"
                 >
                   <User className="size-4 sm:hidden" />
                   <span className="hidden sm:inline">Sign in</span>
@@ -322,7 +397,7 @@ export function Header({ categories }: HeaderProps) {
           {/* Center Search (row 2 on < md, middle column on >= md) */}
           <form
             onSubmit={handleSearchSubmit}
-            className="w-full md:order-2 md:mx-auto md:w-auto md:max-w-md md:flex-1"
+            className="relative z-10 w-full md:order-2 md:mx-auto md:w-auto md:max-w-md md:flex-1"
           >
             <label htmlFor="header-search" className="sr-only">
               Search cement designs
@@ -336,7 +411,11 @@ export function Header({ categories }: HeaderProps) {
                 id="header-search"
                 type="search"
                 value={query}
+                maxLength={MAX_SEARCH_QUERY_LENGTH}
                 onChange={(e) => handleSearchChange(e.target.value)}
+                onFocus={() => {
+                  if (aboutOpen) setAboutOpen(false);
+                }}
                 placeholder="Search — peacock, arch, ceiling…"
                 autoComplete="off"
                 className={`h-10 w-full rounded-full border border-border bg-card pl-9 text-[13px] text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring sm:pl-10 sm:text-sm ${

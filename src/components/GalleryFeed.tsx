@@ -6,6 +6,7 @@ import { ImageOff, Loader2, SearchX, X } from "lucide-react";
 import { DesignCard } from "@/components/DesignCard";
 import { DetailModal } from "@/components/DetailModal";
 import type { FeedImageItem, FeedPage } from "@/lib/feed";
+import { normalizeSearchInput } from "@/lib/search";
 
 const SEARCH_DEBOUNCE_MS = 320;
 const AUTO_INFINITE_SCROLL_PAGES = 2;
@@ -34,9 +35,10 @@ function buildFeedApiUrl(params: {
 
 function syncBrowserSearchUrl(nextQuery: string) {
   if (typeof window === "undefined") return;
+  const clamped = normalizeSearchInput(nextQuery).trim();
   const url = new URL(window.location.href);
-  if (nextQuery) {
-    url.searchParams.set("q", nextQuery);
+  if (clamped) {
+    url.searchParams.set("q", clamped);
   } else {
     url.searchParams.delete("q");
   }
@@ -63,6 +65,9 @@ export function GalleryFeed({
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorSource, setErrorSource] = useState<"search" | "loadMore" | null>(
+    null
+  );
   const [selectedDesign, setSelectedDesign] = useState<FeedImageItem | null>(
     null
   );
@@ -74,19 +79,32 @@ export function GalleryFeed({
   const loadingMoreRef = useRef(false);
   const nextCursorRef = useRef<string | null>(initialNextCursor);
   const activeQueryRef = useRef("");
+  const errorRef = useRef<string | null>(null);
+  const inFlightQueryRef = useRef<string | null>(null);
+  const lastSucceededQueryRef = useRef<string | null>(null);
+  const hydratedInitialQueryRef = useRef(false);
+  const didMountResetRef = useRef(false);
 
   nextCursorRef.current = nextCursor;
   activeQueryRef.current = activeQuery;
+  errorRef.current = error;
 
   // Reset if server props update (e.g. navigation between /category/[slug] pages)
   useEffect(() => {
+    if (!didMountResetRef.current) {
+      didMountResetRef.current = true;
+      return;
+    }
     setPages(initialItems.length > 0 ? [initialItems] : []);
     setNextCursor(initialNextCursor);
     setActiveQuery("");
     setSearching(false);
     setLoadingMore(false);
     setError(null);
+    setErrorSource(null);
     loadingMoreRef.current = false;
+    inFlightQueryRef.current = null;
+    lastSucceededQueryRef.current = null;
   }, [initialItems, initialNextCursor, categorySlug]);
 
   const totalLoaded = useMemo(
@@ -105,9 +123,13 @@ export function GalleryFeed({
   const runSearch = useCallback(
     async (
       rawValue: string,
-      options: { updateUrl?: boolean; scrollToGallery?: boolean } = {}
+      options: {
+        updateUrl?: boolean;
+        scrollToGallery?: boolean;
+        force?: boolean;
+      } = {}
     ) => {
-      const trimmed = rawValue.trim();
+      const trimmed = normalizeSearchInput(rawValue).trim();
 
       if (options.updateUrl && enableSearchListener) {
         syncBrowserSearchUrl(trimmed);
@@ -119,19 +141,39 @@ export function GalleryFeed({
           ?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
 
-      abortRef.current?.abort();
-      const seq = ++requestSeqRef.current;
-      loadingMoreRef.current = false;
-      setLoadingMore(false);
-      setError(null);
-
       if (!trimmed) {
+        abortRef.current?.abort();
+        requestSeqRef.current += 1;
+        loadingMoreRef.current = false;
+        inFlightQueryRef.current = null;
+        lastSucceededQueryRef.current = null;
+        setLoadingMore(false);
+        setError(null);
+        setErrorSource(null);
         setActiveQuery("");
         setSearching(false);
         setPages(initialItems.length > 0 ? [initialItems] : []);
         setNextCursor(initialNextCursor);
         return;
       }
+
+      // Deduplicate identical in-flight or already-displayed queries.
+      if (!options.force) {
+        if (inFlightQueryRef.current === trimmed) {
+          return;
+        }
+        if (lastSucceededQueryRef.current === trimmed && !errorRef.current) {
+          return;
+        }
+      }
+
+      abortRef.current?.abort();
+      const seq = ++requestSeqRef.current;
+      loadingMoreRef.current = false;
+      inFlightQueryRef.current = trimmed;
+      setLoadingMore(false);
+      setError(null);
+      setErrorSource(null);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -143,18 +185,28 @@ export function GalleryFeed({
           buildFeedApiUrl({ q: trimmed, categorySlug }),
           { signal: controller.signal }
         );
-        const payload = (await res.json()) as FeedPage & { error?: string };
+        const payload = (await res.json().catch(() => null)) as
+          | (FeedPage & { error?: string })
+          | null;
 
         if (!res.ok) {
-          throw new Error(payload.error || "Could not search designs.");
+          throw new Error(payload?.error || "Could not search designs.");
         }
 
         if (seq !== requestSeqRef.current) return;
-        setPages(payload.items.length > 0 ? [payload.items] : []);
-        setNextCursor(payload.nextCursor);
+        const items = payload?.items ?? [];
+        inFlightQueryRef.current = null;
+        lastSucceededQueryRef.current = trimmed;
+        setPages(items.length > 0 ? [items] : []);
+        setNextCursor(payload?.nextCursor ?? null);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (seq !== requestSeqRef.current) return;
+        inFlightQueryRef.current = null;
+        lastSucceededQueryRef.current = null;
+        setPages([]);
+        setNextCursor(null);
+        setErrorSource("search");
         setError(err instanceof Error ? err.message : "Could not search designs.");
       } finally {
         if (seq === requestSeqRef.current) {
@@ -168,9 +220,14 @@ export function GalleryFeed({
   useEffect(() => {
     if (!enableSearchListener) return;
 
-    const initialQ = new URLSearchParams(window.location.search).get("q")?.trim() ?? "";
-    if (initialQ) {
-      void runSearch(initialQ, { updateUrl: false });
+    if (!hydratedInitialQueryRef.current) {
+      hydratedInitialQueryRef.current = true;
+      const initialQ = normalizeSearchInput(
+        new URLSearchParams(window.location.search).get("q")
+      ).trim();
+      if (initialQ) {
+        void runSearch(initialQ, { updateUrl: false });
+      }
     }
 
     function onSearchInput(event: Event) {
@@ -192,7 +249,9 @@ export function GalleryFeed({
     }
 
     function onPopState() {
-      const nextQ = new URLSearchParams(window.location.search).get("q")?.trim() ?? "";
+      const nextQ = normalizeSearchInput(
+        new URLSearchParams(window.location.search).get("q")
+      ).trim();
       if (nextQ === activeQueryRef.current) return;
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
@@ -210,6 +269,7 @@ export function GalleryFeed({
         clearTimeout(debounceTimerRef.current);
       }
       abortRef.current?.abort();
+      inFlightQueryRef.current = null;
       window.removeEventListener("cdd:search", onSearchInput);
       window.removeEventListener("cdd:search-submit", onSearchSubmit);
       window.removeEventListener("popstate", onPopState);
@@ -223,6 +283,7 @@ export function GalleryFeed({
     loadingMoreRef.current = true;
     setLoadingMore(true);
     setError(null);
+    setErrorSource(null);
 
     const seq = requestSeqRef.current;
     const controller = new AbortController();
@@ -237,22 +298,27 @@ export function GalleryFeed({
         }),
         { signal: controller.signal }
       );
-      const payload = (await res.json()) as FeedPage & { error?: string };
+      const payload = (await res.json().catch(() => null)) as
+        | (FeedPage & { error?: string })
+        | null;
 
       if (!res.ok) {
-        throw new Error(payload.error || "Could not load more designs.");
+        throw new Error(payload?.error || "Could not load more designs.");
       }
 
       if (seq !== requestSeqRef.current) return;
 
-      const freshItems = payload.items.filter((item) => !loadedIds.has(item.id));
+      const freshItems = (payload?.items ?? []).filter(
+        (item) => !loadedIds.has(item.id)
+      );
       if (freshItems.length > 0) {
         setPages((prev) => [...prev, freshItems]);
       }
-      setNextCursor(payload.nextCursor);
+      setNextCursor(payload?.nextCursor ?? null);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (seq !== requestSeqRef.current) return;
+      setErrorSource("loadMore");
       setError(
         err instanceof Error ? err.message : "Could not load more designs."
       );
@@ -298,14 +364,14 @@ export function GalleryFeed({
       {/* Header Row / Active Search Banner */}
       {showVisibleHeading ? (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0 flex-1">
             <h2
               id="latest-designs-heading"
-              className="font-display text-2xl font-semibold text-foreground sm:text-3xl"
+              className="break-words font-display text-2xl font-semibold text-foreground sm:text-3xl"
             >
               {activeQuery ? `Results for “${activeQuery}”` : headingTitle}
             </h2>
-            {activeQuery && !searching && (
+            {activeQuery && !searching && !error && (
               <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
                 {totalLoaded === 0
                   ? "No matching designs found"
@@ -414,10 +480,10 @@ export function GalleryFeed({
           <button
             type="button"
             onClick={() => {
-              if (nextCursor && totalLoaded > 0) {
+              if (errorSource === "loadMore" && nextCursor && totalLoaded > 0) {
                 void loadMore();
               } else {
-                void runSearch(activeQuery, { updateUrl: false });
+                void runSearch(activeQuery, { updateUrl: false, force: true });
               }
             }}
             className="inline-flex h-8 items-center rounded-full border border-destructive/30 bg-card px-3.5 text-xs font-medium text-foreground transition hover:bg-accent"
@@ -443,7 +509,7 @@ export function GalleryFeed({
         </div>
       )}
 
-      {!nextCursor && !searching && totalLoaded > 0 && (
+      {!nextCursor && !searching && !error && totalLoaded > 0 && (
         <p className="mt-8 text-center text-xs text-muted-foreground">
           Showing all {totalLoaded} design{totalLoaded === 1 ? "" : "s"}
         </p>

@@ -1,24 +1,21 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LogOut } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { useViewer } from "@/components/ViewerProvider";
 
 interface SignOutButtonProps {
   className?: string;
 }
 
 export function SignOutButton({ className }: SignOutButtonProps) {
-  const router = useRouter();
+  const { signOut } = useViewer();
   const [loading, setLoading] = useState(false);
 
   async function handleSignOut() {
     setLoading(true);
     try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-      router.refresh();
+      await signOut();
     } finally {
       setLoading(false);
     }

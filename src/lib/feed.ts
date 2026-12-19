@@ -8,6 +8,11 @@ import {
   safeOgImageUrl,
 } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
+import {
+  buildPostgrestTokenOrClause,
+  findMatchingCategoryIds,
+  parseSearchQuery,
+} from "@/lib/search";
 import { getSanitizedDisplayName } from "@/lib/supabase/auth";
 import { createPublicClient } from "@/lib/supabase/public";
 
@@ -17,11 +22,9 @@ export const DEFAULT_SIMILAR_LIMIT = 16;
 export const MAX_SIMILAR_LIMIT = 20;
 export const DEFAULT_COMMENTS_LIMIT = 100;
 export const CATALOG_CACHE_TAG = "catalog";
-const CATALOG_REVALIDATE_SECONDS = 60;
+const CATALOG_REVALIDATE_SECONDS = 86400;
 const SIMILAR_CATALOG_BATCH_SIZE = 1000;
 const MAX_SIMILAR_CATALOG_ROWS = 5000;
-const MAX_SEARCH_QUERY_LENGTH = 120;
-const MAX_SEARCH_TOKENS = 5;
 
 const ISO_TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -156,41 +159,6 @@ export function parseFeedCursor(cursor: string): DecodedCursor {
   }
 
   return { createdAt, id };
-}
-
-function escapeIlikePattern(value: string): string {
-  return value.replace(/[%_*]/g, "\\$&");
-}
-
-function parseSearchTokens(rawQuery: string | undefined): {
-  hasInput: boolean;
-  phrase: string;
-  tokens: string[];
-} {
-  const trimmed = (rawQuery ?? "").trim().slice(0, MAX_SEARCH_QUERY_LENGTH);
-  if (!trimmed) {
-    return { hasInput: false, phrase: "", tokens: [] };
-  }
-
-  const cleaned = trimmed
-    .replace(/[,()\\"{}\u0000-\u001f]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-
-  if (!cleaned) {
-    return { hasInput: true, phrase: "", tokens: [] };
-  }
-
-  const uniqueTokens: string[] = [];
-  for (const part of cleaned.split(" ")) {
-    if (part && !uniqueTokens.includes(part)) {
-      uniqueTokens.push(part);
-      if (uniqueTokens.length >= MAX_SEARCH_TOKENS) break;
-    }
-  }
-
-  return { hasInput: true, phrase: cleaned, tokens: uniqueTokens };
 }
 
 function fallbackCategories(): FeedCategory[] {
@@ -389,18 +357,26 @@ async function queryFeedPageUncached(params: {
   }
 
   if (params.search.tokens.length > 0) {
-    for (const token of params.search.tokens) {
-      const escaped = escapeIlikePattern(token);
-      const tagCandidates = Array.from(
-        new Set([params.search.phrase, token])
-      )
-        .filter(Boolean)
-        .map((t) => `"${t}"`)
-        .join(",");
+    const categories = await getCategories();
+    const searchableCategories = params.categoryId
+      ? categories.filter((cat) => cat.id === params.categoryId)
+      : params.categorySlug
+        ? categories.filter((cat) => cat.slug === params.categorySlug)
+        : categories;
 
-      query = query.or(
-        `title.ilike.%${escaped}%,description.ilike.%${escaped}%,tags.ov.{${tagCandidates}}`
+    for (const token of params.search.tokens) {
+      const matchingCategoryIds = findMatchingCategoryIds(
+        searchableCategories,
+        token
       );
+      const orClause = buildPostgrestTokenOrClause(
+        token,
+        matchingCategoryIds,
+        "ov",
+        params.search.phrase ? [params.search.phrase] : []
+      );
+      // supabase-js `.or(...)` expects the inner list without outer `or(...)`.
+      query = query.or(orClause.slice(3, -1));
     }
   }
 
@@ -481,7 +457,7 @@ export async function getFeedPage(
 
   const cursorKey = options.cursor?.trim() || "";
   const parsedCursor = cursorKey ? parseFeedCursor(cursorKey) : null;
-  const search = parseSearchTokens(options.query);
+  const search = parseSearchQuery(options.query);
   const includeTotalCount = Boolean(options.includeTotalCount);
 
   if (search.hasInput && search.tokens.length === 0) {

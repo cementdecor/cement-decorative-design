@@ -3,7 +3,7 @@ import { safeOgImageUrl } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
 import { getCategories, getSitemapDesigns } from "@/lib/feed";
 
-export const revalidate = 300;
+export const revalidate = 86400;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = SITE_CONFIG.siteUrl;

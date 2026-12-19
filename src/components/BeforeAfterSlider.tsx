@@ -114,7 +114,7 @@ export function BeforeAfterSlider({ showcase }: BeforeAfterSliderProps) {
     <section
       id="beforeAfterSection"
       aria-labelledby="before-after-heading"
-      className="scroll-mt-24"
+      className="scroll-mt-32 md:scroll-mt-24"
     >
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>

@@ -3,13 +3,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { preconnect } from "react-dom";
 import { ArrowLeft } from "lucide-react";
+import { CategoryPillsNav } from "@/components/CategoryPillsNav";
 import { GalleryFeed } from "@/components/GalleryFeed";
 import { isCloudinaryConfigured } from "@/lib/cloudinary";
 import { SITE_CONFIG } from "@/lib/config";
 import { DEFAULT_FEED_LIMIT, getCategories, getFeedPage } from "@/lib/feed";
 import { DEFAULT_OG_IMAGE, getOgImageDescriptor } from "@/lib/seo";
 
-export const revalidate = 60;
+export const revalidate = 86400;
 
 export async function generateStaticParams() {
   const categories = await getCategories();
@@ -116,36 +117,14 @@ export default async function CategoryPage({
       </div>
 
       {/* Category Switcher Pills */}
-      {categories.length > 1 && (
-        <nav
-          aria-label="Design categories"
-          className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-1"
-        >
-          <Link
-            href="/"
-            className="shrink-0 rounded-full border border-border bg-card px-4 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
-          >
-            All designs
-          </Link>
-          {categories.map((cat) => {
-            const active = cat.slug === category.slug;
-            return (
-              <Link
-                key={cat.id}
-                href={`/category/${cat.slug}`}
-                aria-current={active ? "page" : undefined}
-                className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? "bg-primary text-primary-foreground shadow-xs"
-                    : "border border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
-                }`}
-              >
-                {cat.name}
-              </Link>
-            );
-          })}
-        </nav>
-      )}
+      <CategoryPillsNav
+        categories={categories.map((cat) => ({
+          id: cat.id,
+          name: cat.name,
+          slug: cat.slug,
+        }))}
+        activeSlug={category.slug}
+      />
 
       <section className="mt-8" aria-labelledby="latest-designs-heading">
         <GalleryFeed

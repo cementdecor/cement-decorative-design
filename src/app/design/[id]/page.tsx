@@ -14,10 +14,16 @@ import {
   getDesignById,
   getPublicComments,
   getSimilarDesigns,
+  getSitemapDesigns,
 } from "@/lib/feed";
 import { buildDesignJsonLd, getOgImageDescriptor } from "@/lib/seo";
 
-export const revalidate = 60;
+export const revalidate = 86400;
+
+export async function generateStaticParams() {
+  const designs = await getSitemapDesigns();
+  return designs.map((item) => ({ id: item.id }));
+}
 
 export async function generateMetadata({
   params,
@@ -26,18 +32,12 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   if (!isValidUuid(id)) {
-    return {
-      title: "Design not found",
-      robots: { index: false, follow: false },
-    };
+    notFound();
   }
 
   const design = await getDesignById(id);
   if (!design) {
-    return {
-      title: "Design not found",
-      robots: { index: false, follow: false },
-    };
+    notFound();
   }
 
   const title = design.title || design.categoryName;

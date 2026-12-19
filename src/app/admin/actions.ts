@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath, revalidateTag, updateTag } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAX_CATEGORY_NAME_LENGTH,
@@ -86,14 +86,22 @@ async function requireAdminAction(): Promise<
   return { ok: true, supabase, userId: auth.userId };
 }
 
-function revalidateCatalogPaths(designId?: string) {
-  revalidateTag(CATALOG_CACHE_TAG, "max");
+function revalidateCatalogPaths(options?: {
+  designId?: string;
+  categorySlug?: string;
+}) {
+  updateTag(CATALOG_CACHE_TAG);
+  revalidatePath("/", "layout");
   revalidatePath("/admin");
   revalidatePath("/");
   revalidatePath("/sitemap.xml");
   revalidatePath("/category/[slug]", "page");
-  if (designId) {
-    revalidatePath(`/design/${designId}`);
+  revalidatePath("/design/[id]", "page");
+  if (options?.categorySlug) {
+    revalidatePath(`/category/${options.categorySlug}`);
+  }
+  if (options?.designId) {
+    revalidatePath(`/design/${options.designId}`);
   }
 }
 
@@ -187,7 +195,7 @@ export async function createImageAction(
     };
   }
 
-  revalidateCatalogPaths(inserted.id);
+  revalidateCatalogPaths({ designId: inserted.id });
   return { ok: true, id: inserted.id };
 }
 
@@ -272,7 +280,7 @@ export async function updateImageAction(
       .neq("id", input.categoryId);
   }
 
-  revalidateCatalogPaths(input.id);
+  revalidateCatalogPaths({ designId: input.id });
   return { ok: true };
 }
 
@@ -349,7 +357,7 @@ export async function deleteImageAction(
     };
   }
 
-  revalidateCatalogPaths(imageId);
+  revalidateCatalogPaths({ designId: imageId });
   return { ok: true };
 }
 
@@ -393,7 +401,7 @@ export async function createCategoryAction(
       slug,
       sort_order: nextSortOrder,
     })
-    .select("id")
+    .select("id, slug")
     .single();
 
   if (insertError || !inserted) {
@@ -409,7 +417,7 @@ export async function createCategoryAction(
     };
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogPaths({ categorySlug: inserted.slug });
   return { ok: true, id: inserted.id };
 }
 
@@ -443,7 +451,7 @@ export async function deleteCategoryAction(
     .from("categories")
     .delete()
     .eq("id", categoryId)
-    .select("id")
+    .select("id, slug")
     .maybeSingle();
 
   if (deleteError) {
@@ -463,7 +471,7 @@ export async function deleteCategoryAction(
     return { ok: false, error: "Category not found." };
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogPaths({ categorySlug: deleted.slug });
   return { ok: true };
 }
 
@@ -603,9 +611,7 @@ export async function saveBeforeAfterAction(
     }
   }
 
-  revalidateTag(CATALOG_CACHE_TAG, "max");
-  revalidatePath("/admin");
-  revalidatePath("/");
+  revalidateCatalogPaths();
   return { ok: true };
 }
 
@@ -663,9 +669,7 @@ export async function clearBeforeAfterAction(): Promise<AdminActionResult> {
     };
   }
 
-  revalidateTag(CATALOG_CACHE_TAG, "max");
-  revalidatePath("/admin");
-  revalidatePath("/");
+  revalidateCatalogPaths();
   return { ok: true };
 }
 
@@ -694,7 +698,7 @@ export async function deleteCommentAction(
     return { ok: false, error: "Comment not found." };
   }
 
-  revalidateCatalogPaths(deleted.image_id);
+  revalidateCatalogPaths({ designId: deleted.image_id });
   return { ok: true };
 }
 

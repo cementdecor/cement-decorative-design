@@ -111,51 +111,7 @@ export default function ContactPage() {
       </div>
 
       {/* Studio Details Grid */}
-      <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="rounded-xl border border-border bg-card p-6 shadow-2xs sm:col-span-2 lg:col-span-1">
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <Phone className="size-4 text-muted-foreground" />
-            <span>Phone &amp; WhatsApp</span>
-          </div>
-          <dl className="mt-3 space-y-2.5 text-sm">
-            <div>
-              <dt className="text-xs text-muted-foreground">WhatsApp</dt>
-              <dd className="mt-0.5">
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-foreground underline underline-offset-4 transition hover:text-muted-foreground"
-                >
-                  {SITE_CONFIG.contact.phoneDisplay}
-                </a>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Direct call</dt>
-              <dd className="mt-0.5">
-                <a
-                  href={SITE_CONFIG.contact.phoneHref}
-                  className="font-medium text-foreground underline underline-offset-4 transition hover:text-muted-foreground"
-                >
-                  {SITE_CONFIG.contact.phoneDisplay}
-                </a>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Email</dt>
-              <dd className="mt-0.5">
-                <a
-                  href={`mailto:${SITE_CONFIG.contact.email}`}
-                  className="break-words font-medium text-foreground underline underline-offset-4 transition hover:text-muted-foreground"
-                >
-                  {SITE_CONFIG.contact.email}
-                </a>
-              </dd>
-            </div>
-          </dl>
-        </div>
-
+      <div className="mt-10 grid gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-border bg-card p-6 shadow-2xs">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <MapPin className="size-4 text-muted-foreground" />

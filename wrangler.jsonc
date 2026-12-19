@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "designs",
-  "main": ".open-next/worker.js",
+  "main": "custom-worker.ts",
   "compatibility_date": "2026-12-13",
   "compatibility_flags": [
     "nodejs_compat",
@@ -15,6 +15,16 @@
     {
       "binding": "WORKER_SELF_REFERENCE",
       "service": "designs"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "NEXT_INC_CACHE_KV",
+      "id": "e34e661b0205458bb0ba578d5a8b6b51"
+    },
+    {
+      "binding": "NEXT_TAG_CACHE_KV",
+      "id": "01ab014c52f645cca413caa69711b3e2"
     }
   ],
   "vars": {

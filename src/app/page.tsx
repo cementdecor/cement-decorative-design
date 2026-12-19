@@ -23,7 +23,7 @@ import {
   getOgImageDescriptor,
 } from "@/lib/seo";
 
-export const revalidate = 60;
+export const revalidate = 86400;
 
 export async function generateMetadata(): Promise<Metadata> {
   const initialFeed = await getFeedPage({ limit: DEFAULT_FEED_LIMIT });
@@ -147,7 +147,7 @@ export default async function HomePage() {
             </Link>
           </div>
 
-          <dl className="mt-10 grid grid-cols-2 gap-6 border-t border-border pt-6 sm:grid-cols-4 sm:gap-6">
+          <dl className="mt-10 grid grid-cols-3 gap-4 border-t border-border pt-6 sm:gap-6">
             <div>
               <dd className="font-display text-3xl font-semibold text-foreground">
                 {stats.totalDesigns}
@@ -170,14 +170,6 @@ export default async function HomePage() {
               </dd>
               <dt className="mt-1 text-sm text-muted-foreground">
                 kinds of work
-              </dt>
-            </div>
-            <div>
-              <dd className="font-display text-3xl font-semibold text-foreground">
-                {stats.totalAppreciations}
-              </dd>
-              <dt className="mt-1 text-sm text-muted-foreground">
-                appreciations
               </dt>
             </div>
           </dl>
@@ -261,7 +253,7 @@ export default async function HomePage() {
       </section>
 
       {/* Main Content Sections */}
-      <div className="mx-auto max-w-7xl space-y-20 px-4 pt-16 sm:px-6 sm:pt-20">
+      <div className="mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:space-y-16 sm:px-6 sm:pt-16">
         <CategoryCarousel categories={categories} />
 
         {/* Before & After Comparison (hidden when unset) */}
@@ -271,7 +263,7 @@ export default async function HomePage() {
         <section
           id="galleryStart"
           aria-labelledby="latest-designs-heading"
-          className="scroll-mt-24"
+          className="scroll-mt-32 md:scroll-mt-24"
         >
           <GalleryFeed
             initialItems={initialFeed.items}

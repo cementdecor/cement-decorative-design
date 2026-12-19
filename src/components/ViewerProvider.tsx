@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
+import { CheckCircle2, AlertCircle, X } from "lucide-react";
 import { toggleFavoriteAction } from "@/app/actions/interactions";
 import { AuthModal } from "@/components/AuthModal";
 import { FeedbackModal } from "@/components/FeedbackModal";
@@ -69,7 +70,10 @@ export function ViewerProvider({
     (AuthModalOptions & { open: boolean })
   >({ open: false });
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [toastError, setToastError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    kind: "success" | "error";
+    message: string;
+  } | null>(null);
 
   const pendingFavoritesRef = useRef<Set<string>>(new Set());
   const favoriteIdsRef = useRef<Set<string>>(favoriteIds);
@@ -101,10 +105,10 @@ export function ViewerProvider({
   }, []);
 
   useEffect(() => {
-    if (!toastError) return;
-    const timer = setTimeout(() => setToastError(null), 4000);
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(timer);
-  }, [toastError]);
+  }, [toast]);
 
   useEffect(() => {
     if (!isSupabaseConfigured()) {
@@ -149,6 +153,18 @@ export function ViewerProvider({
       );
       setAuthModalState((prev) => (prev.open ? { open: false } : prev));
 
+      let shouldShowSignInToast = false;
+      if (typeof document !== "undefined") {
+        const hasSignInNotice = document.cookie
+          .split(";")
+          .some((part) => part.trim() === "cdd_auth_notice=signed_in");
+        if (hasSignInNotice) {
+          document.cookie =
+            "cdd_auth_notice=; path=/; max-age=0; SameSite=Lax";
+          shouldShowSignInToast = true;
+        }
+      }
+
       const [{ data: profile }] = await Promise.all([
         supabase
           .from("profiles")
@@ -159,14 +175,25 @@ export function ViewerProvider({
       ]);
 
       if (!active) return;
+      const resolvedName = getSanitizedDisplayName(
+        profile?.display_name ?? fallbackName
+      );
       setUser({
         id: authUser.id,
-        displayName: getSanitizedDisplayName(
-          profile?.display_name ?? fallbackName
-        ),
+        displayName: resolvedName,
         isAdmin: profile?.role === "admin",
       });
       setAuthLoaded(true);
+
+      if (shouldShowSignInToast) {
+        setToast({
+          kind: "success",
+          message:
+            resolvedName && resolvedName !== "Guest"
+              ? `Signed in successfully as ${resolvedName}.`
+              : "Signed in successfully.",
+        });
+      }
 
       // Re-open feedback modal automatically after returning from OAuth ?feedback=1 flow.
       if (typeof window !== "undefined") {
@@ -230,10 +257,24 @@ export function ViewerProvider({
   const signOut = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
     const supabase = createClient();
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      setToast({
+        kind: "error",
+        message: "Could not sign out right now. Please try again.",
+      });
+      return;
+    }
+    if (typeof document !== "undefined") {
+      document.cookie = "cdd_auth_notice=; path=/; max-age=0; SameSite=Lax";
+    }
     setUser(null);
     setFavoriteIds(new Set());
     setFeedbackOpen(false);
+    setToast({
+      kind: "success",
+      message: "Signed out successfully.",
+    });
     router.refresh();
   }, [router]);
 
@@ -287,7 +328,7 @@ export function ViewerProvider({
               nextPath,
             });
           } else {
-            setToastError(result.error);
+            setToast({ kind: "error", message: result.error });
           }
           return false;
         }
@@ -307,7 +348,10 @@ export function ViewerProvider({
           else reverted.delete(imageId);
           return reverted;
         });
-        setToastError("Could not update favorite right now.");
+        setToast({
+          kind: "error",
+          message: "Could not update favorite right now.",
+        });
         return false;
       } finally {
         pendingFavoritesRef.current.delete(imageId);
@@ -367,13 +411,30 @@ export function ViewerProvider({
         }
       />
 
-      {toastError && (
+      {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-1/2 z-[70] -translate-x-1/2 rounded-full border border-destructive/30 bg-card px-4 py-2 text-xs font-medium text-destructive shadow-soft"
+          className={`fixed bottom-5 left-1/2 z-[70] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border bg-card py-2 pr-2.5 pl-3.5 text-xs font-medium shadow-soft ${
+            toast.kind === "success"
+              ? "border-border text-foreground"
+              : "border-destructive/30 text-destructive"
+          }`}
         >
-          {toastError}
+          {toast.kind === "success" ? (
+            <CheckCircle2 className="size-4 shrink-0 text-whatsapp" />
+          ) : (
+            <AlertCircle className="size-4 shrink-0 text-destructive" />
+          )}
+          <span className="truncate">{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-3" />
+          </button>
         </div>
       )}
     </ViewerContext.Provider>

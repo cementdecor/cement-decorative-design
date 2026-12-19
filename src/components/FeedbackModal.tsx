@@ -5,6 +5,7 @@ import { CheckCircle2, Loader2, MessageSquare, X } from "lucide-react";
 import { submitFeedbackAction } from "@/app/actions/interactions";
 import { MAX_FEEDBACK_LENGTH } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
+import { acquireBackgroundScrollLock } from "@/lib/scroll-lock";
 
 interface FeedbackModalProps {
   open: boolean;
@@ -24,14 +25,15 @@ export function FeedbackModal({
 
   useEffect(() => {
     if (!open) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const releaseScrollLock = acquireBackgroundScrollLock(
+      Symbol("feedback-modal"),
+    );
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      releaseScrollLock();
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [open, onClose]);
@@ -92,7 +94,7 @@ export function FeedbackModal({
       onClick={onClose}
     >
       <div
-        className="relative max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-soft sm:p-7"
+        className="relative max-h-[90dvh] w-full max-w-lg min-w-0 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-soft sm:min-w-[28rem] sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -154,7 +156,8 @@ export function FeedbackModal({
                   onChange={(e) => setMessage(e.target.value)}
                   maxLength={MAX_FEEDBACK_LENGTH}
                   placeholder="Tell us what you liked, or what kind of cement designs you want to see next…"
-                  className="w-full resize-y rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
+                  style={{ minHeight: "140px", maxHeight: "280px" }}
+                  className="h-36 min-h-[140px] max-h-[280px] w-full min-w-0 resize-y overflow-y-auto rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
                   required
                 />
                 <div className="mt-1.5 flex items-center justify-between text-xs text-muted-foreground">

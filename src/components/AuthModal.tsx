@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { X } from "lucide-react";
 import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { SITE_CONFIG } from "@/lib/config";
+import { acquireBackgroundScrollLock } from "@/lib/scroll-lock";
 
 interface AuthModalProps {
   open: boolean;
@@ -22,6 +23,7 @@ export function AuthModal({
 }: AuthModalProps) {
   useEffect(() => {
     if (!open) return;
+    const releaseScrollLock = acquireBackgroundScrollLock(Symbol("auth-modal"));
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.stopImmediatePropagation();
@@ -29,7 +31,10 @@ export function AuthModal({
       }
     }
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
   }, [open, onClose]);
 
   if (!open) return null;

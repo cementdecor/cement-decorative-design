@@ -88,6 +88,13 @@ export async function GET(request: NextRequest) {
   pendingCookies.forEach(({ name, value, options }) => {
     successResponse.cookies.set(name, value, options);
   });
+  successResponse.cookies.set("cdd_auth_notice", "signed_in", {
+    path: "/",
+    maxAge: 60,
+    sameSite: "lax",
+    httpOnly: false,
+    secure: process.env.NODE_ENV === "production",
+  });
 
   return successResponse;
 }

@@ -29,7 +29,11 @@ export const metadata: Metadata = {
   },
   description: SITE_CONFIG.tagline,
   icons: {
-    icon: "/assets/logo.svg",
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/assets/logo.png", type: "image/png" },
+    ],
+    shortcut: "/favicon.ico",
     apple: "/assets/logo.png",
   },
   openGraph: {

@@ -1,74 +1,142 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Heart } from "lucide-react";
 import { DesignCard } from "@/components/DesignCard";
 import { DetailModal } from "@/components/DetailModal";
 import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { useViewer } from "@/components/ViewerProvider";
+import { safeFeedThumbUrl } from "@/lib/admin-helpers";
 import type { FeedImageItem } from "@/lib/feed";
+import { createClient } from "@/lib/supabase/client";
 
-interface FavoritesGridProps {
-  initialItems: FeedImageItem[];
+interface RawFavoriteImage {
+  id: string;
+  cloudinary_public_id: string;
+  width: number;
+  height: number;
+  title: string;
+  description: string;
+  category_id: string;
+  tags: string[] | null;
+  created_at: string;
+  category:
+    | { name: string; slug: string }
+    | { name: string; slug: string }[]
+    | null;
 }
 
-export function FavoritesGrid({ initialItems }: FavoritesGridProps) {
-  const router = useRouter();
+function unwrapRelation<T>(value: T | T[] | null | undefined): T | null {
+  if (!value) return null;
+  return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+export function FavoritesGrid() {
   const { user, authLoaded, favoriteIds } = useViewer();
   const [selectedDesign, setSelectedDesign] = useState<FeedImageItem | null>(
-    null
+    null,
   );
-  const lastRefreshedCountRef = useRef<number | null>(null);
+  const [items, setItems] = useState<FeedImageItem[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
 
-  // If /favorites was prefetched or restored via bfcache after favoriting elsewhere,
-  // refresh once so newly saved items appear without requiring a manual reload.
+  const userId = user?.id ?? null;
+
   useEffect(() => {
-    if (!authLoaded || !user) return;
-    const initialIds = new Set(initialItems.map((i) => i.id));
-    let hasMissingFavorite = false;
-    for (const id of favoriteIds) {
-      if (!initialIds.has(id)) {
-        hasMissingFavorite = true;
-        break;
+    if (!authLoaded || !userId) {
+      setItems([]);
+      setLoadingItems(false);
+      return;
+    }
+
+    const activeUserId: string = userId;
+    let cancelled = false;
+    async function loadFavorites() {
+      setLoadingItems(true);
+      try {
+        const supabase = createClient();
+        const { data: rows, error } = await supabase
+          .from("favorites")
+          .select(
+            "created_at, image:images!favorites_image_id_fkey(id, cloudinary_public_id, width, height, title, description, category_id, tags, created_at, category:categories!images_category_id_fkey(name, slug))",
+          )
+          .eq("user_id", activeUserId)
+          .order("created_at", { ascending: false })
+          .limit(200);
+
+        if (cancelled) return;
+        if (!error && rows) {
+          const mapped = rows
+            .map((row) =>
+              unwrapRelation(
+                row.image as RawFavoriteImage | RawFavoriteImage[] | null,
+              ),
+            )
+            .filter((img): img is RawFavoriteImage => img !== null)
+            .map((img) => {
+              const category = unwrapRelation(img.category);
+              return {
+                id: img.id,
+                cloudinaryPublicId: img.cloudinary_public_id,
+                thumbUrl: safeFeedThumbUrl(img.cloudinary_public_id),
+                width: img.width,
+                height: img.height,
+                title: img.title,
+                description: img.description,
+                categoryId: img.category_id,
+                categoryName: category?.name ?? "Design",
+                categorySlug: category?.slug ?? "",
+                tags: img.tags ?? [],
+                createdAt: img.created_at,
+              };
+            });
+          setItems(mapped);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingItems(false);
+        }
       }
     }
 
-    if (
-      hasMissingFavorite &&
-      lastRefreshedCountRef.current !== favoriteIds.size
-    ) {
-      lastRefreshedCountRef.current = favoriteIds.size;
-      router.refresh();
-    }
-  }, [authLoaded, favoriteIds, initialItems, router, user]);
-
-  useEffect(() => {
-    function onPageShow(event: PageTransitionEvent) {
-      if (event.persisted) {
-        router.refresh();
-      }
-    }
-    window.addEventListener("pageshow", onPageShow);
-    return () => window.removeEventListener("pageshow", onPageShow);
-  }, [router]);
+    loadFavorites();
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoaded, userId, favoriteIds.size]);
 
   const visibleItems = useMemo(() => {
-    if (!authLoaded) return initialItems;
-    if (!user) return [];
-    return initialItems.filter((item) => favoriteIds.has(item.id));
-  }, [authLoaded, favoriteIds, initialItems, user]);
+    if (!authLoaded || !user) return [];
+    return items.filter((item) => favoriteIds.has(item.id));
+  }, [authLoaded, favoriteIds, items, user]);
 
-  if (authLoaded && !user) {
+  if (!authLoaded || (user && loadingItems && items.length === 0)) {
+    return (
+      <div
+        className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4"
+        aria-busy="true"
+        aria-label="Loading favorites"
+      >
+        {[0, 1, 2, 3].map((slot) => (
+          <div
+            key={slot}
+            className="aspect-[3/4] w-full animate-pulse rounded-xl bg-muted"
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (!user) {
     return (
       <div className="mt-8 flex flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-16 text-center">
         <Heart className="size-8 text-muted-foreground" />
         <h2 className="mt-4 font-display text-xl font-semibold text-foreground">
-          Sign in to view your favorites
+          Save designs you love
         </h2>
         <p className="mt-1.5 max-w-md text-sm text-muted-foreground">
-          Your saved designs stay synced to your Google account across devices.
+          Sign in with Google to collect ceiling, pillar, wall, mural, and
+          elevation ideas across devices.
         </p>
         <div className="mt-6 w-full max-w-xs space-y-3">
           <GoogleSignInButton nextPath="/favorites" />

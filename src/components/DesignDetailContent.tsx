@@ -104,9 +104,17 @@ export function DesignDetailContent({
     () => new Set()
   );
   const [commentBody, setCommentBody] = useState("");
+  const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [commentError, setCommentError] = useState<string | null>(null);
   const [postingComment, setPostingComment] = useState(false);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = commentTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(76, Math.min(el.scrollHeight, 260))}px`;
+  }, [commentBody]);
 
   const [similarItems, setSimilarItems] = useState<FeedImageItem[]>(
     () => initialSimilar ?? []
@@ -514,7 +522,7 @@ export function DesignDetailContent({
       >
         {/* Left: Progressive Thumb-to-HD Image Stage */}
         <div
-          className={`relative flex items-center justify-center bg-secondary/35 p-3 sm:p-5 lg:p-6 ${maxHeightVarClass}`}
+          className={`relative flex min-w-0 items-center justify-center bg-secondary/35 p-3 sm:p-5 lg:p-6 ${maxHeightVarClass}`}
         >
           {thumbUrl ? (
             <button
@@ -719,6 +727,7 @@ export function DesignDetailContent({
                   Write a comment
                 </label>
                 <textarea
+                  ref={commentTextareaRef}
                   id={`comment-input-${design.id}`}
                   rows={2}
                   value={commentBody}
@@ -729,7 +738,7 @@ export function DesignDetailContent({
                       ? `Add a comment as ${user.displayName}…`
                       : "Sign in with Google to leave a comment…"
                   }
-                  className="w-full resize-none rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
+                  className="no-scrollbar min-h-[76px] max-h-[260px] w-full resize-none overflow-y-auto rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2">

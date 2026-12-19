@@ -102,9 +102,7 @@ export async function toggleFavoriteAction(
     }
   }
 
-  updateTag(CATALOG_CACHE_TAG);
   revalidatePath("/favorites");
-  revalidatePath("/");
 
   return { ok: true, favorited: shouldFavorite };
 }
