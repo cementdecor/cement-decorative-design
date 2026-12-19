@@ -16,6 +16,7 @@ interface SignResponseBody {
   cloudName?: string;
   apiKey?: string;
   folder?: string;
+  allowedFormats?: string;
   timestamp?: number;
   signature?: string;
   error?: string;
@@ -58,6 +59,7 @@ export async function uploadImageToCloudinary(
     !signData.cloudName ||
     !signData.apiKey ||
     !signData.folder ||
+    !signData.allowedFormats ||
     !signData.timestamp ||
     !signData.signature
   ) {
@@ -70,6 +72,7 @@ export async function uploadImageToCloudinary(
   formData.append("api_key", signData.apiKey);
   formData.append("timestamp", String(signData.timestamp));
   formData.append("folder", signData.folder);
+  formData.append("allowed_formats", signData.allowedFormats);
   formData.append("signature", signData.signature);
 
   const uploadRes = await fetch(

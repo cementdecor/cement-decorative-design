@@ -23,9 +23,12 @@ export interface SignedCloudinaryUpload {
   cloudName: string;
   apiKey: string;
   folder: string;
+  allowedFormats: string;
   timestamp: number;
   signature: string;
 }
+
+const ALLOWED_UPLOAD_FORMATS = "webp,jpg,jpeg,png";
 
 export interface CloudinaryDeleteResult {
   ok: true;
@@ -84,13 +87,18 @@ export async function createSignedUploadPayload(): Promise<SignedCloudinaryUploa
   const { cloudName, apiKey, apiSecret } = getCloudinaryServerConfig();
   const timestamp = Math.floor(Date.now() / 1000);
   const folder = CLOUDINARY_UPLOAD_FOLDER;
+  const allowedFormats = ALLOWED_UPLOAD_FORMATS;
 
-  const signature = await signCloudinaryParams({ folder, timestamp }, apiSecret);
+  const signature = await signCloudinaryParams(
+    { allowed_formats: allowedFormats, folder, timestamp },
+    apiSecret
+  );
 
   return {
     cloudName,
     apiKey,
     folder,
+    allowedFormats,
     timestamp,
     signature,
   };

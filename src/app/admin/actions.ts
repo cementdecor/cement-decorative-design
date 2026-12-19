@@ -86,23 +86,10 @@ async function requireAdminAction(): Promise<
   return { ok: true, supabase, userId: auth.userId };
 }
 
-function revalidateCatalogPaths(options?: {
-  designId?: string;
-  categorySlug?: string;
-}) {
+function revalidateCatalogPaths() {
   updateTag(CATALOG_CACHE_TAG);
   revalidatePath("/", "layout");
-  revalidatePath("/admin");
-  revalidatePath("/");
   revalidatePath("/sitemap.xml");
-  revalidatePath("/category/[slug]", "page");
-  revalidatePath("/design/[id]", "page");
-  if (options?.categorySlug) {
-    revalidatePath(`/category/${options.categorySlug}`);
-  }
-  if (options?.designId) {
-    revalidatePath(`/design/${options.designId}`);
-  }
 }
 
 function isValidDimension(value: unknown): value is number {
@@ -195,7 +182,7 @@ export async function createImageAction(
     };
   }
 
-  revalidateCatalogPaths({ designId: inserted.id });
+  revalidateCatalogPaths();
   return { ok: true, id: inserted.id };
 }
 
@@ -280,13 +267,13 @@ export async function updateImageAction(
       .neq("id", input.categoryId);
   }
 
-  revalidateCatalogPaths({ designId: input.id });
+  revalidateCatalogPaths();
   return { ok: true };
 }
 
 export async function deleteImageAction(
   imageId: string
-): Promise<AdminActionResult> {
+): Promise<AdminActionResult<{ warning?: string }>> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
@@ -294,61 +281,15 @@ export async function deleteImageAction(
     return { ok: false, error: "Invalid design ID." };
   }
 
-  const { data: existing, error: fetchError } = await guard.supabase
-    .from("images")
-    .select("id, cloudinary_public_id")
-    .eq("id", imageId)
-    .maybeSingle();
-
-  if (fetchError || !existing) {
-    return { ok: false, error: "Design not found." };
-  }
-
-  // 1. Delete asset from Cloudinary first so DB state isn't lost if Cloudinary is unreachable.
-  if (isStudioCloudinaryPublicId(existing.cloudinary_public_id)) {
-    try {
-      await deleteCloudinaryImage(existing.cloudinary_public_id);
-    } catch (error) {
-      if (error instanceof CloudinaryConfigError) {
-        return { ok: false, error: error.message };
-      }
-      return {
-        ok: false,
-        error:
-          error instanceof Error
-            ? `Cloudinary cleanup failed: ${error.message}`
-            : "Could not delete image from Cloudinary.",
-      };
-    }
-  }
-
-  // 2. Explicitly clear FK references on categories and before_after before deleting the row.
-  const [{ error: clearCatError }, { error: clearBaError }] = await Promise.all([
-    guard.supabase
-      .from("categories")
-      .update({ cover_image_id: null })
-      .eq("cover_image_id", imageId),
-    guard.supabase
-      .from("before_after")
-      .update({
-        after_image_id: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("after_image_id", imageId),
-  ]);
-
-  if (clearCatError || clearBaError) {
-    return {
-      ok: false,
-      error: "Failed to clean up category or Before/After references.",
-    };
-  }
-
-  // 3. Delete image row (favorites and comments cascade via ON DELETE CASCADE).
-  const { error: deleteError } = await guard.supabase
+  // 1. Delete the DB row first so a failed DB write never leaves a broken card pointing
+  //    to a deleted Cloudinary asset. Postgres ON DELETE SET NULL clears categories.cover_image_id
+  //    and before_after.after_image_id, and ON DELETE CASCADE removes favorites and comments.
+  const { data: deleted, error: deleteError } = await guard.supabase
     .from("images")
     .delete()
-    .eq("id", imageId);
+    .eq("id", imageId)
+    .select("id, cloudinary_public_id")
+    .maybeSingle();
 
   if (deleteError) {
     return {
@@ -357,7 +298,33 @@ export async function deleteImageAction(
     };
   }
 
-  revalidateCatalogPaths({ designId: imageId });
+  if (!deleted) {
+    return { ok: false, error: "Design not found." };
+  }
+
+  revalidateCatalogPaths();
+
+  // 2. Clean up the Cloudinary asset after the DB record is safely gone.
+  if (isStudioCloudinaryPublicId(deleted.cloudinary_public_id)) {
+    try {
+      await deleteCloudinaryImage(deleted.cloudinary_public_id);
+    } catch (error) {
+      const detail =
+        error instanceof CloudinaryConfigError || error instanceof Error
+          ? error.message
+          : "Could not delete image from Cloudinary.";
+      console.error("Cloudinary cleanup failed after DB delete:", {
+        imageId,
+        publicId: deleted.cloudinary_public_id,
+        error: detail,
+      });
+      return {
+        ok: true,
+        warning: `Design removed from gallery, but Cloudinary cleanup failed: ${detail}`,
+      };
+    }
+  }
+
   return { ok: true };
 }
 
@@ -417,7 +384,7 @@ export async function createCategoryAction(
     };
   }
 
-  revalidateCatalogPaths({ categorySlug: inserted.slug });
+  revalidateCatalogPaths();
   return { ok: true, id: inserted.id };
 }
 
@@ -471,7 +438,7 @@ export async function deleteCategoryAction(
     return { ok: false, error: "Category not found." };
   }
 
-  revalidateCatalogPaths({ categorySlug: deleted.slug });
+  revalidateCatalogPaths();
   return { ok: true };
 }
 
@@ -615,7 +582,9 @@ export async function saveBeforeAfterAction(
   return { ok: true };
 }
 
-export async function clearBeforeAfterAction(): Promise<AdminActionResult> {
+export async function clearBeforeAfterAction(): Promise<
+  AdminActionResult<{ warning?: string }>
+> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
@@ -627,27 +596,7 @@ export async function clearBeforeAfterAction(): Promise<AdminActionResult> {
 
   const oldPublicId = current?.before_public_id?.trim() ?? null;
 
-  if (oldPublicId && isStudioCloudinaryPublicId(oldPublicId)) {
-    const { count } = await guard.supabase
-      .from("images")
-      .select("id", { count: "exact", head: true })
-      .eq("cloudinary_public_id", oldPublicId);
-
-    if ((count ?? 0) === 0) {
-      try {
-        await deleteCloudinaryImage(oldPublicId);
-      } catch (error) {
-        return {
-          ok: false,
-          error:
-            error instanceof Error
-              ? `Cloudinary cleanup failed: ${error.message}`
-              : "Could not delete Before image from Cloudinary.",
-        };
-      }
-    }
-  }
-
+  // Clear the DB row first so a failed write never leaves a broken Before image.
   const { error: updateError } = await guard.supabase
     .from("before_after")
     .upsert(
@@ -670,6 +619,33 @@ export async function clearBeforeAfterAction(): Promise<AdminActionResult> {
   }
 
   revalidateCatalogPaths();
+
+  if (oldPublicId && isStudioCloudinaryPublicId(oldPublicId)) {
+    const { count } = await guard.supabase
+      .from("images")
+      .select("id", { count: "exact", head: true })
+      .eq("cloudinary_public_id", oldPublicId);
+
+    if ((count ?? 0) === 0) {
+      try {
+        await deleteCloudinaryImage(oldPublicId);
+      } catch (error) {
+        const detail =
+          error instanceof Error
+            ? error.message
+            : "Could not delete Before image from Cloudinary.";
+        console.error("Cloudinary cleanup failed after clearing Before/After:", {
+          publicId: oldPublicId,
+          error: detail,
+        });
+        return {
+          ok: true,
+          warning: `Before & After cleared, but Cloudinary cleanup failed: ${detail}`,
+        };
+      }
+    }
+  }
+
   return { ok: true };
 }
 
@@ -698,7 +674,7 @@ export async function deleteCommentAction(
     return { ok: false, error: "Comment not found." };
   }
 
-  revalidateCatalogPaths({ designId: deleted.image_id });
+  revalidatePath(`/design/${deleted.image_id}`);
   return { ok: true };
 }
 
@@ -757,9 +733,6 @@ export async function setCommentsEnabledAction(
 
   updateTag(CATALOG_CACHE_TAG);
   revalidatePath("/", "layout");
-  revalidatePath("/admin");
-  revalidatePath("/");
-  revalidatePath("/design/[id]", "page");
 
   return { ok: true, commentsEnabled: nextEnabled };
 }

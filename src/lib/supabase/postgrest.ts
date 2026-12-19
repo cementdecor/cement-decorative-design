@@ -48,6 +48,8 @@ interface RawImageRow {
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_TIMESTAMP_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function isValidUuid(value: string): boolean {
   return UUID_REGEX.test(value.trim());
@@ -96,13 +98,14 @@ function encodeCursor(createdAt: string, id: string): string {
 export function decodeCursor(
   cursor: string,
 ): { createdAt: string; id: string } | null {
+  if (!cursor || cursor.length > 160) return null;
   try {
     const decoded = atob(cursor);
     const separator = decoded.lastIndexOf("|");
     if (separator <= 0) return null;
     const createdAt = decoded.slice(0, separator).trim();
     const id = decoded.slice(separator + 1).trim();
-    if (!createdAt || !isValidUuid(id)) return null;
+    if (!ISO_TIMESTAMP_REGEX.test(createdAt) || !isValidUuid(id)) return null;
     const parsedTime = Date.parse(createdAt);
     if (!Number.isFinite(parsedTime)) return null;
     return { createdAt, id };

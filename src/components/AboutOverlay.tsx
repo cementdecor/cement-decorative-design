@@ -9,7 +9,6 @@ import {
   MapPin,
   MessageCircle,
   Phone,
-  User,
 } from "lucide-react";
 import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
 import { acquireBackgroundScrollLock } from "@/lib/scroll-lock";
@@ -56,7 +55,6 @@ export function AboutOverlay({
 
   if (!open) return null;
 
-  const hasPortrait = SITE_CONFIG.artisan.portraitUrl !== "[PLACEHOLDER]";
   const waUrl = getWhatsAppUrl();
 
   return (
@@ -116,28 +114,13 @@ export function AboutOverlay({
           <div className="grid gap-6 sm:grid-cols-[200px_1fr] sm:items-start">
             {/* Artisan Card */}
             <div className="flex flex-col items-center text-center sm:items-stretch sm:text-left">
-              {hasPortrait ? (
-                <img
-                  src={SITE_CONFIG.artisan.portraitUrl}
-                  alt={`Lead artisan ${SITE_CONFIG.artisan.name}`}
-                  width={420}
-                  height={525}
-                  className="aspect-[4/5] w-44 rounded-xl object-cover shadow-soft sm:w-full"
-                />
-              ) : (
-                <div
-                  aria-label="Artisan portrait placeholder"
-                  className="flex aspect-[4/5] w-44 flex-col items-center justify-center rounded-xl border border-dashed border-muted-foreground/40 bg-secondary/45 p-4 text-center text-muted-foreground sm:w-full"
-                >
-                  <User className="size-10 stroke-[1.4]" />
-                  <span className="mt-2.5 text-xs font-medium">
-                    Artisan Portrait
-                  </span>
-                  <span className="mt-0.5 text-[11px] opacity-80">
-                    [PLACEHOLDER]
-                  </span>
-                </div>
-              )}
+              <img
+                src={SITE_CONFIG.artisan.portraitUrl}
+                alt={`Lead artisan ${SITE_CONFIG.artisan.name}`}
+                width={420}
+                height={525}
+                className="aspect-[4/5] w-44 rounded-xl object-cover shadow-soft sm:w-full"
+              />
 
               <div className="mt-4 space-y-2.5">
                 <div>

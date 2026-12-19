@@ -21,7 +21,7 @@ interface BeforeAfterPanelProps {
   categories: AdminCategory[];
   cloudinaryConfigured: boolean;
   onSuccess: (message: string) => void;
-  onError: (message: string) => void;
+  onError: (message: string, shouldRefresh?: boolean) => void;
 }
 
 const STAGE_LABEL: Record<UploadStage | "saving", string> = {
@@ -193,6 +193,10 @@ export function BeforeAfterPanel({
       clearPendingFile();
       setSelectedAfterId(null);
       setConfirmClearOpen(false);
+      if (result.warning) {
+        onError(result.warning, true);
+        return;
+      }
       onSuccess("Cleared Before & After showcase (slider hidden on home page).");
     } catch {
       onError("Could not clear Before & After showcase.");

@@ -3,22 +3,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { verifyAdminAccess } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 
-const SESSION_ROUTE_PREFIXES = [
-  "/admin",
-  "/api/admin",
-  "/favorites",
-  "/login",
-  "/auth/callback",
-] as const;
-
 function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
-}
-
-function requiresSessionMiddleware(pathname: string): boolean {
-  return SESSION_ROUTE_PREFIXES.some((prefix) =>
-    matchesPrefix(pathname, prefix)
-  );
 }
 
 function copyRefreshedCookies(source: NextResponse, target: NextResponse) {
@@ -29,6 +15,7 @@ function copyRefreshedCookies(source: NextResponse, target: NextResponse) {
 
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const isAdminApi = matchesPrefix(pathname, "/api/admin");
 
   // Fast reject unauthenticated /admin or /api/admin requests before initializing Supabase client.
   const hasAuthCookie = request.cookies
@@ -36,10 +23,10 @@ export async function middleware(request: NextRequest) {
     .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));
 
   if (!hasAuthCookie) {
-    if (pathname.startsWith("/api/admin")) {
+    if (isAdminApi) {
       return NextResponse.json(
         { error: "Authentication required." },
-        { status: 401 },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
       );
     }
     const loginUrl = request.nextUrl.clone();
@@ -49,17 +36,9 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Skip all auth/session checks on public read-only routes (/, /category/*, /design/*, /contact, etc.).
-  if (!requiresSessionMiddleware(pathname)) {
-    return NextResponse.next();
-  }
-
   let supabaseResponse = NextResponse.next({
     request,
   });
-
-  const isAdminApi = matchesPrefix(pathname, "/api/admin");
-  const isAdminPage = matchesPrefix(pathname, "/admin");
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -71,13 +50,11 @@ export async function middleware(request: NextRequest) {
         { status: 500, headers: { "Cache-Control": "no-store" } }
       );
     }
-    if (isAdminPage) {
-      const loginUrl = request.nextUrl.clone();
-      loginUrl.pathname = "/login";
-      loginUrl.searchParams.set("next", `${pathname}${search}`);
-      return NextResponse.redirect(loginUrl);
-    }
-    return supabaseResponse;
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    loginUrl.search = "";
+    loginUrl.searchParams.set("next", `${pathname}${search}`);
+    return NextResponse.redirect(loginUrl);
   }
 
   const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
@@ -99,40 +76,33 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  if (isAdminApi || isAdminPage) {
-    const auth = await verifyAdminAccess(supabase);
-    if (!auth.ok) {
-      if (isAdminApi) {
-        const denied = NextResponse.json(
-          { error: auth.error },
-          { status: auth.status, headers: { "Cache-Control": "no-store" } }
-        );
-        copyRefreshedCookies(supabaseResponse, denied);
-        return denied;
-      }
-
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.pathname = "/login";
-      redirectUrl.search = "";
-      if (auth.status === 401) {
-        redirectUrl.searchParams.set("next", `${pathname}${search}`);
-      } else {
-        redirectUrl.searchParams.set("error", "forbidden");
-      }
-
-      const redirectResponse = NextResponse.redirect(redirectUrl);
-      redirectResponse.headers.set("Cache-Control", "no-store");
-      copyRefreshedCookies(supabaseResponse, redirectResponse);
-      return redirectResponse;
+  const auth = await verifyAdminAccess(supabase);
+  if (!auth.ok) {
+    if (isAdminApi) {
+      const denied = NextResponse.json(
+        { error: auth.error },
+        { status: auth.status, headers: { "Cache-Control": "no-store" } }
+      );
+      copyRefreshedCookies(supabaseResponse, denied);
+      return denied;
     }
 
-    supabaseResponse.headers.set("Cache-Control", "no-store");
-    return supabaseResponse;
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = "/login";
+    redirectUrl.search = "";
+    if (auth.status === 401) {
+      redirectUrl.searchParams.set("next", `${pathname}${search}`);
+    } else {
+      redirectUrl.searchParams.set("error", "forbidden");
+    }
+
+    const redirectResponse = NextResponse.redirect(redirectUrl);
+    redirectResponse.headers.set("Cache-Control", "no-store");
+    copyRefreshedCookies(supabaseResponse, redirectResponse);
+    return redirectResponse;
   }
 
-  // Refresh session claims only on /favorites, /login, and /auth/callback.
-  await supabase.auth.getClaims();
-
+  supabaseResponse.headers.set("Cache-Control", "no-store");
   return supabaseResponse;
 }
 

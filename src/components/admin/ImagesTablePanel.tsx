@@ -18,7 +18,7 @@ interface ImagesTablePanelProps {
   categories: AdminCategory[];
   beforeAfterAfterId: string | null;
   onSuccess: (message: string) => void;
-  onError: (message: string) => void;
+  onError: (message: string, shouldRefresh?: boolean) => void;
 }
 
 export function ImagesTablePanel({
@@ -141,6 +141,10 @@ export function ImagesTablePanel({
       }
       const deletedTitle = deleteTarget.title || "Untitled design";
       setDeleteTarget(null);
+      if (result.warning) {
+        onError(result.warning, true);
+        return;
+      }
       onSuccess(
         `Deleted "${deletedTitle}" from Cloudinary and database (including any linked references).`
       );

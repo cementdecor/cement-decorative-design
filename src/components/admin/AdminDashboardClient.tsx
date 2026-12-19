@@ -41,8 +41,11 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
     router.refresh();
   }
 
-  function handleError(text: string) {
+  function handleError(text: string, shouldRefresh = false) {
     setBanner({ kind: "error", text });
+    if (shouldRefresh) {
+      router.refresh();
+    }
   }
 
   const moderationCount =
