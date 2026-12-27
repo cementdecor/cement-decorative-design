@@ -13,7 +13,7 @@ const DISMISS_EXIT_SPRING = `transform ${DISMISS_EXIT_MS}ms cubic-bezier(0.32, 0
 const DISMISS_BACKDROP_EXIT = `background-color ${DISMISS_EXIT_MS}ms ease-out`;
 const WHEEL_IDLE_MS = 90;
 const MAX_WHEEL_HOLD_MS = 220;
-const WHEEL_COOLDOWN_MS = 380;
+const WHEEL_COOLDOWN_QUIET_MS = 180;
 const WHEEL_MOMENTUM_MIN_DELTA_PX = 12;
 const WHEEL_MOMENTUM_DECAY_RATIO = 0.4;
 const MAX_WHEEL_ACCUM_PX = 240;
@@ -22,6 +22,7 @@ const DISMISS_ACTIVATE_SLOP_PX = 8;
 const DISMISS_DISTANCE_PX = 110;
 const DISMISS_VELOCITY_MIN_DISTANCE_PX = 56;
 const DISMISS_VELOCITY_PX_PER_MS = 0.65;
+const VELOCITY_STALE_MS = 100;
 const BASE_BACKDROP_ALPHA = 0.55;
 
 function clamp(value: number, min: number, max: number): number {
@@ -327,6 +328,12 @@ export function DetailModal({
 
     function applyRubberBandTransform(offsetPx: number) {
       clearSpringCleanupTimer();
+      if (offsetPx !== 0 && prefersReducedMotion()) {
+        currentOffsetPx = 0;
+        container.style.transition = "";
+        container.style.transform = "";
+        return;
+      }
       currentOffsetPx = offsetPx;
       container.style.transition = "none";
       container.style.transform =
@@ -375,7 +382,11 @@ export function DetailModal({
       touchRubberEdge = null;
       isDismissDragging = false;
 
-      if (currentOffsetPx === 0 && !withBackdropFade) {
+      if (
+        (currentOffsetPx === 0 && !withBackdropFade) ||
+        prefersReducedMotion()
+      ) {
+        currentOffsetPx = 0;
         container.style.transition = "";
         container.style.transform = "";
         backdrop.style.transition = "";
@@ -438,10 +449,10 @@ export function DetailModal({
         wheelIdleTimer = null;
         if (wheelAccumPx < 0) {
           wheelCooldownEdge = "bottom";
-          wheelCooldownUntilMs = performance.now() + WHEEL_COOLDOWN_MS;
+          wheelCooldownUntilMs = performance.now() + WHEEL_COOLDOWN_QUIET_MS;
         } else if (wheelAccumPx > 0) {
           wheelCooldownEdge = "top";
-          wheelCooldownUntilMs = performance.now() + WHEEL_COOLDOWN_MS;
+          wheelCooldownUntilMs = performance.now() + WHEEL_COOLDOWN_QUIET_MS;
         }
         springBackToRest();
       }, delayMs);
@@ -541,7 +552,7 @@ export function DetailModal({
 
         if (isTailMomentum || holdElapsed >= MAX_WHEEL_HOLD_MS) {
           wheelCooldownEdge = wheelAccumPx < 0 ? "bottom" : "top";
-          wheelCooldownUntilMs = now + WHEEL_COOLDOWN_MS;
+          wheelCooldownUntilMs = now + WHEEL_COOLDOWN_QUIET_MS;
           springBackToRest();
           return;
         }
@@ -567,8 +578,11 @@ export function DetailModal({
 
       const edge: "top" | "bottom" = overscrollingTop ? "top" : "bottom";
 
-      // Suppress residual inertia from the same flick right after springing back.
+      // Suppress residual inertia from the same flick right after springing back,
+      // and keep sliding the cooldown while same-edge momentum events keep arriving
+      // so a 2-3s inertia stream stretches once instead of bouncing repeatedly.
       if (now < wheelCooldownUntilMs && wheelCooldownEdge === edge) {
+        wheelCooldownUntilMs = now + WHEEL_COOLDOWN_QUIET_MS;
         if (e.cancelable) e.preventDefault();
         return;
       }
@@ -688,7 +702,8 @@ export function DetailModal({
       const dt = now - lastSampleTimeMs;
       if (dt > 0) {
         const instantV = (touch.clientY - lastSampleY) / dt;
-        velocityY = 0.6 * instantV + 0.4 * velocityY;
+        velocityY =
+          dt > VELOCITY_STALE_MS ? instantV : 0.6 * instantV + 0.4 * velocityY;
         lastSampleY = touch.clientY;
         lastSampleTimeMs = now;
       }
@@ -702,11 +717,12 @@ export function DetailModal({
       }
 
       // Lock out to horizontal swipe (e.g., DesignImageCarousel) before vertical capture.
+      // Wait for TOUCH_DRAG_SLOP_PX so a 1-2px diagonal thumb start on a multi-slide
+      // image does not prematurely kill pull-down-to-dismiss.
       if (
         touchRubberEdge === null &&
-        Math.abs(dx) > Math.abs(dy) &&
-        (Math.abs(dx) >= TOUCH_DRAG_SLOP_PX ||
-          hasHorizontalScrollableDescendant(e.target, container))
+        Math.abs(dx) >= TOUCH_DRAG_SLOP_PX &&
+        Math.abs(dx) > Math.abs(dy) * (canStartDismiss ? 1.15 : 1)
       ) {
         touchMode = "none";
         canStartDismiss = false;
@@ -795,11 +811,14 @@ export function DetailModal({
 
       if (touchMode === "card" && isDismissDragging) {
         const pullDown = Math.max(0, lastTouchY - dismissOriginY);
+        const sampleAgeMs = performance.now() - lastSampleTimeMs;
+        const effectiveVelocityY =
+          sampleAgeMs > VELOCITY_STALE_MS ? 0 : velocityY;
         const shouldDismiss =
           e.type === "touchend" &&
           (pullDown >= DISMISS_DISTANCE_PX ||
             (pullDown >= DISMISS_VELOCITY_MIN_DISTANCE_PX &&
-              velocityY >= DISMISS_VELOCITY_PX_PER_MS));
+              effectiveVelocityY >= DISMISS_VELOCITY_PX_PER_MS));
 
         scheduleClearInnerClickSuppress();
         touchMode = "none";
