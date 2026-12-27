@@ -121,6 +121,44 @@ export type Database = {
           },
         ];
       };
+      design_images: {
+        Row: {
+          cloudinary_public_id: string;
+          created_at: string;
+          height: number;
+          id: string;
+          image_id: string;
+          sort_order: number;
+          width: number;
+        };
+        Insert: {
+          cloudinary_public_id: string;
+          created_at?: string;
+          height: number;
+          id?: string;
+          image_id: string;
+          sort_order: number;
+          width: number;
+        };
+        Update: {
+          cloudinary_public_id?: string;
+          created_at?: string;
+          height?: number;
+          id?: string;
+          image_id?: string;
+          sort_order?: number;
+          width?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "design_images_image_id_fkey";
+            columns: ["image_id"];
+            isOneToOne: false;
+            referencedRelation: "images";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       favorites: {
         Row: {
           created_at: string;
@@ -191,6 +229,7 @@ export type Database = {
           description: string;
           height: number;
           id: string;
+          is_featured: boolean;
           tags: string[];
           title: string;
           width: number;
@@ -202,6 +241,7 @@ export type Database = {
           description?: string;
           height: number;
           id?: string;
+          is_featured?: boolean;
           tags?: string[];
           title?: string;
           width: number;
@@ -213,6 +253,7 @@ export type Database = {
           description?: string;
           height?: number;
           id?: string;
+          is_featured?: boolean;
           tags?: string[];
           title?: string;
           width?: number;
@@ -223,6 +264,39 @@ export type Database = {
             columns: ["category_id"];
             isOneToOne: false;
             referencedRelation: "categories";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      inquiries: {
+        Row: {
+          created_at: string;
+          image_id: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          image_id: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          image_id?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "inquiries_image_id_fkey";
+            columns: ["image_id"];
+            isOneToOne: false;
+            referencedRelation: "images";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "inquiries_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
             referencedColumns: ["id"];
           },
         ];
@@ -254,20 +328,51 @@ export type Database = {
       site_settings: {
         Row: {
           comments_enabled: boolean;
+          hero_image_1_id: string | null;
+          hero_image_2_id: string | null;
+          hero_image_3_id: string | null;
           id: number;
           updated_at: string;
         };
         Insert: {
           comments_enabled?: boolean;
+          hero_image_1_id?: string | null;
+          hero_image_2_id?: string | null;
+          hero_image_3_id?: string | null;
           id?: number;
           updated_at?: string;
         };
         Update: {
           comments_enabled?: boolean;
+          hero_image_1_id?: string | null;
+          hero_image_2_id?: string | null;
+          hero_image_3_id?: string | null;
           id?: number;
           updated_at?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "site_settings_hero_image_1_id_fkey";
+            columns: ["hero_image_1_id"];
+            isOneToOne: false;
+            referencedRelation: "images";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "site_settings_hero_image_2_id_fkey";
+            columns: ["hero_image_2_id"];
+            isOneToOne: false;
+            referencedRelation: "images";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "site_settings_hero_image_3_id_fkey";
+            columns: ["hero_image_3_id"];
+            isOneToOne: false;
+            referencedRelation: "images";
+            referencedColumns: ["id"];
+          },
+        ];
       };
     };
     Views: {
@@ -283,6 +388,52 @@ export type Database = {
       };
     };
     Functions: {
+      add_design_slides: {
+        Args: {
+          p_image_id: string;
+          p_slides: Json;
+        };
+        Returns: {
+          cloudinary_public_id: string;
+          created_at: string;
+          height: number;
+          id: string;
+          image_id: string;
+          sort_order: number;
+          width: number;
+        }[];
+      };
+      create_design_with_slides: {
+        Args: {
+          p_category_id: string;
+          p_description: string;
+          p_is_featured: boolean;
+          p_slides: Json;
+          p_tags: string[];
+          p_title: string;
+        };
+        Returns: string;
+      };
+      delete_design_slide: {
+        Args: {
+          p_slide_id: string;
+        };
+        Returns: {
+          deleted_public_id: string;
+          new_primary_height: number;
+          new_primary_public_id: string;
+          new_primary_width: number;
+        }[];
+      };
+      get_popular_image_ids: {
+        Args: {
+          p_limit?: number;
+        };
+        Returns: {
+          image_id: string;
+          score: number;
+        }[];
+      };
       get_site_stats: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -290,6 +441,13 @@ export type Database = {
           total_categories: number;
           total_designs: number;
         }[];
+      };
+      reorder_design_slides: {
+        Args: {
+          p_image_id: string;
+          p_ordered_slide_ids: string[];
+        };
+        Returns: undefined;
       };
     };
     Enums: {

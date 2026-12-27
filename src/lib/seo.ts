@@ -1,6 +1,6 @@
 import { safeOgImageUrl } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
-import type { FeedImageItem } from "@/lib/feed";
+import type { DesignDetailItem, FeedImageItem } from "@/lib/feed";
 
 const OG_MAX_WIDTH = 1200;
 
@@ -99,15 +99,22 @@ export function buildLocalBusinessJsonLd(
  * Builds Schema.org `VisualArtwork` JSON-LD for individual `/design/[id]` pages.
  */
 export function buildDesignJsonLd(
-  design: FeedImageItem
+  design: FeedImageItem | DesignDetailItem
 ): Record<string, unknown> {
   const title = design.title || design.categoryName;
   const description =
     design.description ||
     `Handcrafted ${design.categoryName.toLowerCase()} by ${SITE_CONFIG.studioName}.`;
-  const imageUrl =
+  const primaryImageUrl =
     safeOgImageUrl(design.cloudinaryPublicId) ??
     `${SITE_CONFIG.siteUrl}/assets/logo.png`;
+
+  const slideOgUrls =
+    "slides" in design && Array.isArray(design.slides) && design.slides.length > 1
+      ? design.slides
+          .map((s) => safeOgImageUrl(s.cloudinaryPublicId))
+          .filter((url): url is string => Boolean(url))
+      : [];
 
   return {
     "@context": "https://schema.org",
@@ -115,7 +122,7 @@ export function buildDesignJsonLd(
     name: title,
     description,
     url: `${SITE_CONFIG.siteUrl}/design/${design.id}`,
-    image: imageUrl,
+    image: slideOgUrls.length > 1 ? slideOgUrls : primaryImageUrl,
     artform: design.categoryName,
     artMedium: "Decorative cement",
     datePublished: design.createdAt,

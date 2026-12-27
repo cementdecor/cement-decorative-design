@@ -5,15 +5,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, Loader2, SearchX, X } from "lucide-react";
 import { DesignCard } from "@/components/DesignCard";
 import { DetailModal } from "@/components/DetailModal";
-import type { FeedImageItem, FeedPage } from "@/lib/feed";
+import { useViewer } from "@/components/ViewerProvider";
+import { DEFAULT_FEED_LIMIT, type FeedImageItem, type FeedPage, type SimpleFeedBatch } from "@/lib/feed";
 import { normalizeSearchInput } from "@/lib/search";
 
 const SEARCH_DEBOUNCE_MS = 320;
-const AUTO_INFINITE_SCROLL_PAGES = 2;
+const INITIAL_AUTO_LOAD_PAGES = 4;
+const NEXT_AUTO_LOAD_STEP = 2;
 
 interface GalleryFeedProps {
   initialItems: FeedImageItem[];
   initialNextCursor: string | null;
+  initialHasMore?: boolean;
+  feedMode?: "home" | "category";
   categorySlug?: string;
   categoryName?: string;
   enableSearchListener?: boolean;
@@ -52,15 +56,30 @@ function syncBrowserSearchUrl(nextQuery: string) {
 export function GalleryFeed({
   initialItems,
   initialNextCursor,
+  initialHasMore,
+  feedMode = "category",
   categorySlug,
   categoryName,
   enableSearchListener = false,
   headingTitle,
 }: GalleryFeedProps) {
+  const { user, authLoaded } = useViewer();
+  const isHomeMode = feedMode === "home";
+  const resolvedInitialHasMore =
+    typeof initialHasMore === "boolean"
+      ? initialHasMore
+      : Boolean(initialNextCursor);
+
   const [pages, setPages] = useState<FeedImageItem[][]>(() =>
     initialItems.length > 0 ? [initialItems] : []
   );
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [hasMore, setHasMore] = useState<boolean>(resolvedInitialHasMore);
+  const [autoLoadLimitPages, setAutoLoadLimitPages] = useState<number>(
+    INITIAL_AUTO_LOAD_PAGES
+  );
+  const [waitingForPersonal, setWaitingForPersonal] = useState<boolean>(false);
+
   const [activeQuery, setActiveQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -78,16 +97,26 @@ export function GalleryFeed({
   const requestSeqRef = useRef(0);
   const loadingMoreRef = useRef(false);
   const nextCursorRef = useRef<string | null>(initialNextCursor);
+  const hasMoreRef = useRef<boolean>(resolvedInitialHasMore);
   const activeQueryRef = useRef("");
   const errorRef = useRef<string | null>(null);
   const inFlightQueryRef = useRef<string | null>(null);
   const lastSucceededQueryRef = useRef<string | null>(null);
   const hydratedInitialQueryRef = useRef(false);
   const didMountResetRef = useRef(false);
+  const selectedDesignRef = useRef<FeedImageItem | null>(null);
+
+  const shownIdsRef = useRef<Set<string>>(
+    new Set(initialItems.map((item) => item.id))
+  );
+  const homeOrderModeRef = useRef<"guest" | "personal">("guest");
+  const personalCheckedUserIdRef = useRef<string | null>(null);
 
   nextCursorRef.current = nextCursor;
+  hasMoreRef.current = hasMore;
   activeQueryRef.current = activeQuery;
   errorRef.current = error;
+  selectedDesignRef.current = selectedDesign;
 
   // Reset if server props update (e.g. navigation between /category/[slug] pages)
   useEffect(() => {
@@ -97,6 +126,12 @@ export function GalleryFeed({
     }
     setPages(initialItems.length > 0 ? [initialItems] : []);
     setNextCursor(initialNextCursor);
+    setHasMore(
+      typeof initialHasMore === "boolean"
+        ? initialHasMore
+        : Boolean(initialNextCursor)
+    );
+    setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
     setActiveQuery("");
     setSearching(false);
     setLoadingMore(false);
@@ -105,20 +140,96 @@ export function GalleryFeed({
     loadingMoreRef.current = false;
     inFlightQueryRef.current = null;
     lastSucceededQueryRef.current = null;
-  }, [initialItems, initialNextCursor, categorySlug]);
+    shownIdsRef.current = new Set(initialItems.map((item) => item.id));
+    homeOrderModeRef.current = "guest";
+  }, [initialItems, initialNextCursor, initialHasMore, categorySlug]);
+
+  // Signed-in Home Feed personal ordering (waits for authLoaded; blocks page 2 until settled).
+  useEffect(() => {
+    if (!isHomeMode || !authLoaded) return;
+
+    const currentUserId = user?.id ?? null;
+    if (!currentUserId) {
+      homeOrderModeRef.current = "guest";
+      personalCheckedUserIdRef.current = null;
+      setWaitingForPersonal(false);
+      return;
+    }
+
+    if (personalCheckedUserIdRef.current === currentUserId) return;
+    if (activeQueryRef.current) {
+      personalCheckedUserIdRef.current = currentUserId;
+      return;
+    }
+
+    personalCheckedUserIdRef.current = currentUserId;
+    let cancelled = false;
+    let settled = false;
+    setWaitingForPersonal(true);
+
+    const controller = new AbortController();
+    fetch("/api/images", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "home",
+        personal: true,
+        exclude: [],
+        limit: DEFAULT_FEED_LIMIT,
+      }),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json().catch(() => null)) as SimpleFeedBatch | null;
+      })
+      .then((payload) => {
+        if (cancelled) return;
+        settled = true;
+        if (!payload || !Array.isArray(payload.items)) return;
+        const canSwapPage1 =
+          typeof window !== "undefined" &&
+          window.scrollY < 120 &&
+          selectedDesignRef.current === null &&
+          !activeQueryRef.current;
+
+        if (canSwapPage1) {
+          setPages(payload.items.length > 0 ? [payload.items] : []);
+          setHasMore(Boolean(payload.hasMore));
+          setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
+          shownIdsRef.current = new Set(payload.items.map((item) => item.id));
+          homeOrderModeRef.current = "personal";
+        } else {
+          // Leave SSR page 1 untouched so the user never experiences a scroll jump.
+          homeOrderModeRef.current = "guest";
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        settled = true;
+        // Silent fallback to guest order on network errors.
+        homeOrderModeRef.current = "guest";
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setWaitingForPersonal(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (!settled && personalCheckedUserIdRef.current === currentUserId) {
+        personalCheckedUserIdRef.current = null;
+      }
+      setWaitingForPersonal(false);
+    };
+  }, [isHomeMode, authLoaded, user?.id]);
 
   const totalLoaded = useMemo(
     () => pages.reduce((sum, batch) => sum + batch.length, 0),
     [pages]
   );
-
-  const loadedIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const batch of pages) {
-      for (const item of batch) ids.add(item.id);
-    }
-    return ids;
-  }, [pages]);
 
   const runSearch = useCallback(
     async (
@@ -152,12 +263,15 @@ export function GalleryFeed({
         setErrorSource(null);
         setActiveQuery("");
         setSearching(false);
+        setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
         setPages(initialItems.length > 0 ? [initialItems] : []);
         setNextCursor(initialNextCursor);
+        setHasMore(resolvedInitialHasMore);
+        shownIdsRef.current = new Set(initialItems.map((item) => item.id));
+        homeOrderModeRef.current = "guest";
         return;
       }
 
-      // Deduplicate identical in-flight or already-displayed queries.
       if (!options.force) {
         if (inFlightQueryRef.current === trimmed) {
           return;
@@ -174,6 +288,7 @@ export function GalleryFeed({
       setLoadingMore(false);
       setError(null);
       setErrorSource(null);
+      setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -199,6 +314,8 @@ export function GalleryFeed({
         lastSucceededQueryRef.current = trimmed;
         setPages(items.length > 0 ? [items] : []);
         setNextCursor(payload?.nextCursor ?? null);
+        setHasMore(Boolean(payload?.nextCursor));
+        shownIdsRef.current = new Set(items.map((item) => item.id));
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (seq !== requestSeqRef.current) return;
@@ -206,15 +323,24 @@ export function GalleryFeed({
         lastSucceededQueryRef.current = null;
         setPages([]);
         setNextCursor(null);
+        setHasMore(false);
         setErrorSource("search");
-        setError(err instanceof Error ? err.message : "Could not search designs.");
+        setError(
+          err instanceof Error ? err.message : "Could not search designs."
+        );
       } finally {
         if (seq === requestSeqRef.current) {
           setSearching(false);
         }
       }
     },
-    [categorySlug, enableSearchListener, initialItems, initialNextCursor]
+    [
+      categorySlug,
+      enableSearchListener,
+      initialItems,
+      initialNextCursor,
+      resolvedInitialHasMore,
+    ]
   );
 
   useEffect(() => {
@@ -226,7 +352,7 @@ export function GalleryFeed({
         new URLSearchParams(window.location.search).get("q")
       ).trim();
       if (initialQ) {
-        void runSearch(initialQ, { updateUrl: false });
+        void runSearch(initialQ, { updateUrl: false, scrollToGallery: true });
       }
     }
 
@@ -236,7 +362,10 @@ export function GalleryFeed({
         clearTimeout(debounceTimerRef.current);
       }
       debounceTimerRef.current = setTimeout(() => {
-        void runSearch(detail, { updateUrl: true });
+        void runSearch(detail, {
+          updateUrl: true,
+          scrollToGallery: !activeQueryRef.current && Boolean(detail.trim()),
+        });
       }, SEARCH_DEBOUNCE_MS);
     }
 
@@ -277,8 +406,21 @@ export function GalleryFeed({
   }, [enableSearchListener, runSearch]);
 
   const loadMore = useCallback(async () => {
-    const cursor = nextCursorRef.current;
-    if (!cursor || loadingMoreRef.current || searching) return;
+    const isUsingHomePost = isHomeMode && !activeQueryRef.current;
+
+    if (
+      loadingMoreRef.current ||
+      searching ||
+      (isUsingHomePost && waitingForPersonal)
+    ) {
+      return;
+    }
+
+    if (isUsingHomePost) {
+      if (!hasMoreRef.current) return;
+    } else if (!nextCursorRef.current) {
+      return;
+    }
 
     loadingMoreRef.current = true;
     setLoadingMore(true);
@@ -290,31 +432,72 @@ export function GalleryFeed({
     abortRef.current = controller;
 
     try {
-      const res = await fetch(
-        buildFeedApiUrl({
-          q: activeQueryRef.current || undefined,
-          categorySlug,
-          cursor,
-        }),
-        { signal: controller.signal }
-      );
-      const payload = (await res.json().catch(() => null)) as
-        | (FeedPage & { error?: string })
-        | null;
+      if (isUsingHomePost) {
+        const res = await fetch("/api/images", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "home",
+            personal: homeOrderModeRef.current === "personal",
+            exclude: Array.from(shownIdsRef.current),
+            limit: DEFAULT_FEED_LIMIT,
+          }),
+          signal: controller.signal,
+        });
 
-      if (!res.ok) {
-        throw new Error(payload?.error || "Could not load more designs.");
+        const payload = (await res.json().catch(() => null)) as
+          | (SimpleFeedBatch & { error?: string })
+          | null;
+
+        if (!res.ok) {
+          throw new Error(payload?.error || "Could not load more designs.");
+        }
+
+        if (seq !== requestSeqRef.current) return;
+
+        const freshItems = (payload?.items ?? []).filter(
+          (item) => !shownIdsRef.current.has(item.id)
+        );
+        for (const item of freshItems) {
+          shownIdsRef.current.add(item.id);
+        }
+        if (freshItems.length > 0) {
+          setPages((prev) => [...prev, freshItems]);
+        }
+        setHasMore(Boolean(payload?.hasMore));
+      } else {
+        const cursor = nextCursorRef.current!;
+        const res = await fetch(
+          buildFeedApiUrl({
+            q: activeQueryRef.current || undefined,
+            categorySlug,
+            cursor,
+          }),
+          { signal: controller.signal }
+        );
+        const payload = (await res.json().catch(() => null)) as
+          | (FeedPage & { error?: string })
+          | null;
+
+        if (!res.ok) {
+          throw new Error(payload?.error || "Could not load more designs.");
+        }
+
+        if (seq !== requestSeqRef.current) return;
+
+        const freshItems = (payload?.items ?? []).filter(
+          (item) => !shownIdsRef.current.has(item.id)
+        );
+        for (const item of freshItems) {
+          shownIdsRef.current.add(item.id);
+        }
+        if (freshItems.length > 0) {
+          setPages((prev) => [...prev, freshItems]);
+        }
+        const next = payload?.nextCursor ?? null;
+        setNextCursor(next);
+        setHasMore(Boolean(next));
       }
-
-      if (seq !== requestSeqRef.current) return;
-
-      const freshItems = (payload?.items ?? []).filter(
-        (item) => !loadedIds.has(item.id)
-      );
-      if (freshItems.length > 0) {
-        setPages((prev) => [...prev, freshItems]);
-      }
-      setNextCursor(payload?.nextCursor ?? null);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (seq !== requestSeqRef.current) return;
@@ -328,13 +511,23 @@ export function GalleryFeed({
         setLoadingMore(false);
       }
     }
-  }, [categorySlug, loadedIds, searching]);
+  }, [isHomeMode, categorySlug, searching, waitingForPersonal]);
 
-  const canAutoLoadMore = pages.length < AUTO_INFINITE_SCROLL_PAGES;
+  const canAutoLoadMore = pages.length < autoLoadLimitPages;
+  const showLoadMore =
+    !searching && (isHomeMode && !activeQuery ? hasMore : Boolean(nextCursor));
 
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !nextCursor || searching || error || !canAutoLoadMore) return;
+    if (
+      !el ||
+      !showLoadMore ||
+      error ||
+      !canAutoLoadMore ||
+      (isHomeMode && !activeQuery && waitingForPersonal)
+    ) {
+      return;
+    }
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -342,12 +535,25 @@ export function GalleryFeed({
           void loadMore();
         }
       },
-      { rootMargin: "120px 0px" }
+      { rootMargin: "300px 0px" }
     );
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [nextCursor, searching, error, canAutoLoadMore, loadMore]);
+  }, [
+    showLoadMore,
+    error,
+    canAutoLoadMore,
+    isHomeMode,
+    activeQuery,
+    waitingForPersonal,
+    loadMore,
+  ]);
+
+  function handleManualLoadMore() {
+    setAutoLoadLimitPages(pages.length + NEXT_AUTO_LOAD_STEP);
+    void loadMore();
+  }
 
   function handleClearSearch() {
     if (debounceTimerRef.current) {
@@ -375,7 +581,7 @@ export function GalleryFeed({
               <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
                 {totalLoaded === 0
                   ? "No matching designs found"
-                  : `${totalLoaded}${nextCursor ? "+" : ""} matching design${totalLoaded === 1 && !nextCursor ? "" : "s"}`}
+                  : `${totalLoaded}${hasMore ? "+" : ""} matching design${totalLoaded === 1 && !hasMore ? "" : "s"}`}
               </p>
             )}
           </div>
@@ -480,7 +686,7 @@ export function GalleryFeed({
           <button
             type="button"
             onClick={() => {
-              if (errorSource === "loadMore" && nextCursor && totalLoaded > 0) {
+              if (errorSource === "loadMore" && totalLoaded > 0) {
                 void loadMore();
               } else {
                 void runSearch(activeQuery, { updateUrl: false, force: true });
@@ -493,23 +699,36 @@ export function GalleryFeed({
         </div>
       )}
 
-      {/* Load More Button & Infinite Scroll Sentinel */}
-      {nextCursor && !searching && (
+      {/* Load More Button & Infinite Scroll Sentinel (4 -> +2 -> +2 pacing) */}
+      {showLoadMore && (
         <div className="mt-8 flex flex-col items-center gap-3">
-          <button
-            type="button"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input bg-card px-6 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
-          >
-            {loadingMore && <Loader2 className="size-4 animate-spin" />}
-            <span>{loadingMore ? "Loading more designs…" : "Load more designs"}</span>
-          </button>
-          <div ref={sentinelRef} aria-hidden="true" className="mt-6 h-2 w-full" />
+          {!canAutoLoadMore ? (
+            <button
+              type="button"
+              disabled={loadingMore || waitingForPersonal}
+              onClick={handleManualLoadMore}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input bg-card px-6 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              {loadingMore && <Loader2 className="size-4 animate-spin" />}
+              <span>
+                {loadingMore ? "Loading more designs…" : "Load more designs"}
+              </span>
+            </button>
+          ) : (
+            <div className="flex h-10 items-center justify-center">
+              {loadingMore && (
+                <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>Loading more designs…</span>
+                </span>
+              )}
+            </div>
+          )}
+          <div ref={sentinelRef} aria-hidden="true" className="h-2 w-full" />
         </div>
       )}
 
-      {!nextCursor && !searching && !error && totalLoaded > 0 && (
+      {!showLoadMore && !searching && !error && totalLoaded > 0 && (
         <p className="mt-8 text-center text-xs text-muted-foreground">
           Showing all {totalLoaded} design{totalLoaded === 1 ? "" : "s"}
         </p>

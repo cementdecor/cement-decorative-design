@@ -1,49 +1,67 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ImagePlus, Loader2, Upload, X } from "lucide-react";
-import { createImageAction } from "@/app/admin/actions";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ImagePlus, Loader2, Star, Upload } from "lucide-react";
+import { createImageAction, type SlideUploadInput } from "@/app/admin/actions";
 import {
   MAX_DESCRIPTION_LENGTH,
+  MAX_SLIDES_PER_DESIGN,
   MAX_TITLE_LENGTH,
   normalizeTags,
 } from "@/lib/admin-helpers";
 import {
   cleanupCloudinaryUpload,
   uploadImageToCloudinary,
-  type UploadStage,
 } from "@/lib/cloudinary.client";
-import type { AdminCategory } from "./types";
+import { DesignSlidesManager } from "./DesignSlidesManager";
+import { TagSuggestionsChips } from "./TagSuggestionsChips";
+import type { AdminCategory, AdminImage } from "./types";
 
 interface UploadDesignCardProps {
   categories: AdminCategory[];
+  existingImages: AdminImage[];
   cloudinaryConfigured: boolean;
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
 }
 
-const STAGE_LABEL: Record<UploadStage | "saving", string> = {
-  compressing: "Compressing image (≤2000px WebP)…",
-  signing: "Authorizing upload…",
-  uploading: "Uploading to Cloudinary…",
-  saving: "Saving design to catalog…",
-};
+interface PendingUploadFile {
+  key: string;
+  file: File;
+  previewUrl: string;
+}
+
+const MAX_CONCURRENT_UPLOADS = 2;
 
 export function UploadDesignCard({
   categories,
+  existingImages,
   cloudinaryConfigured,
   onSuccess,
   onError,
 }: UploadDesignCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const seqRef = useRef(0);
+  const pendingRef = useRef<PendingUploadFile[]>([]);
+
+  const [pendingFiles, setPendingFiles] = useState<PendingUploadFile[]>([]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
   const [tagsText, setTagsText] = useState("");
-  const [stage, setStage] = useState<UploadStage | "saving" | null>(null);
+  const [isFeatured, setIsFeatured] = useState(false);
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  pendingRef.current = pendingFiles;
+
+  useEffect(() => {
+    return () => {
+      for (const item of pendingRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!categories.length) {
@@ -55,21 +73,68 @@ export function UploadDesignCard({
     }
   }, [categories, categoryId]);
 
-  useEffect(() => {
-    if (!selectedFile) {
-      setPreviewUrl(null);
+  const normalizedPreviewTags = useMemo(
+    () => normalizeTags(tagsText),
+    [tagsText]
+  );
+  const busy = progressLabel !== null;
+
+  function appendFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setLocalError(null);
+
+    const incoming = Array.from(fileList);
+    const remaining = MAX_SLIDES_PER_DESIGN - pendingFiles.length;
+    if (remaining <= 0) {
+      setLocalError(
+        `Maximum ${MAX_SLIDES_PER_DESIGN} photos allowed per design.`
+      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
-    const url = URL.createObjectURL(selectedFile);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [selectedFile]);
 
-  const normalizedPreviewTags = normalizeTags(tagsText);
-  const busy = stage !== null;
+    const accepted = incoming.slice(0, remaining);
+    if (incoming.length > remaining) {
+      setLocalError(
+        `Only the first ${remaining} photo${remaining === 1 ? "" : "s"} were added (max ${MAX_SLIDES_PER_DESIGN} per design).`
+      );
+    }
 
-  function clearSelectedFile() {
-    setSelectedFile(null);
+    const nextItems: PendingUploadFile[] = accepted.map((file) => {
+      seqRef.current += 1;
+      return {
+        key: `pending-${seqRef.current}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      };
+    });
+
+    setPendingFiles((prev) => [...prev, ...nextItems]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function handleReorder(nextKeys: string[]) {
+    setPendingFiles((prev) => {
+      const byKey = new Map(prev.map((item) => [item.key, item]));
+      return nextKeys
+        .map((key) => byKey.get(key))
+        .filter((item): item is PendingUploadFile => Boolean(item));
+    });
+  }
+
+  function handleRemove(key: string) {
+    setPendingFiles((prev) => {
+      const target = prev.find((item) => item.key === key);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.key !== key);
+    });
+  }
+
+  function clearAllFiles() {
+    for (const item of pendingFiles) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+    setPendingFiles([]);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -86,58 +151,139 @@ export function UploadDesignCard({
       return;
     }
 
-    if (!selectedFile) {
-      setLocalError("Choose an image file to upload.");
+    if (pendingFiles.length === 0) {
+      const msg = "Choose at least one photo to upload.";
+      setLocalError(msg);
+      onError(msg);
       return;
     }
 
     if (!categoryId) {
-      setLocalError("Create or choose a category before uploading.");
+      const msg = "Create or choose a category before uploading.";
+      setLocalError(msg);
+      onError(msg);
       return;
     }
 
-    let uploadedPublicId: string | null = null;
-    try {
-      const uploaded = await uploadImageToCloudinary(selectedFile, (next) =>
-        setStage(next)
-      );
-      uploadedPublicId = uploaded.publicId;
+    const total = pendingFiles.length;
+    const uploadedResults: Array<SlideUploadInput & { bytes: number; mimeType: string } | null> =
+      new Array(total).fill(null);
+    const uploadedPublicIds: string[] = [];
+    let completedCount = 0;
+    let firstError: Error | null = null;
+    let nextIndex = 0;
 
-      setStage("saving");
+    setProgressLabel(`Uploading 0/${total}…`);
+
+    async function runWorker() {
+      while (true) {
+        if (firstError) return;
+        const idx = nextIndex;
+        nextIndex += 1;
+        if (idx >= total) return;
+
+        const target = pendingFiles[idx];
+        try {
+          const outcome = await uploadImageToCloudinary(target.file, (stage) => {
+            if (firstError) return;
+            const verb =
+              stage === "compressing"
+                ? "Compressing"
+                : stage === "signing"
+                  ? "Authorizing"
+                  : "Uploading";
+            setProgressLabel(`${verb} (${completedCount}/${total} done)…`);
+          });
+          uploadedPublicIds.push(outcome.publicId);
+          uploadedResults[idx] = {
+            cloudinaryPublicId: outcome.publicId,
+            width: outcome.width,
+            height: outcome.height,
+            bytes: outcome.bytes,
+            mimeType: outcome.mimeType,
+          };
+          completedCount += 1;
+          if (!firstError) {
+            setProgressLabel(`Uploaded ${completedCount}/${total}…`);
+          }
+        } catch (err) {
+          if (!firstError) {
+            firstError =
+              err instanceof Error ? err : new Error("Photo upload failed.");
+          }
+          return;
+        }
+      }
+    }
+
+    try {
+      const workers = Array.from(
+        { length: Math.min(MAX_CONCURRENT_UPLOADS, total) },
+        () => runWorker()
+      );
+      await Promise.all(workers);
+
+      if (firstError) {
+        throw firstError;
+      }
+
+      const slides: SlideUploadInput[] = uploadedResults.map((entry) => {
+        if (!entry) {
+          throw new Error("Incomplete upload result.");
+        }
+        return {
+          cloudinaryPublicId: entry.cloudinaryPublicId,
+          width: entry.width,
+          height: entry.height,
+        };
+      });
+
+      setProgressLabel("Saving design to catalog…");
       const result = await createImageAction({
-        cloudinaryPublicId: uploaded.publicId,
-        width: uploaded.width,
-        height: uploaded.height,
+        slides,
         title,
         description,
         categoryId,
         tags: tagsText,
+        isFeatured,
       });
 
       if (!result.ok) {
-        await cleanupCloudinaryUpload(uploaded.publicId);
+        await Promise.all(uploadedPublicIds.map(cleanupCloudinaryUpload));
         setLocalError(result.error);
         onError(result.error);
         return;
       }
 
-      clearSelectedFile();
+      const primary = uploadedResults[0]!;
+      const totalKb = Math.max(
+        1,
+        Math.round(
+          uploadedResults.reduce((sum, entry) => sum + (entry?.bytes ?? 0), 0) /
+            1024
+        )
+      );
+      const formatLabel =
+        primary.mimeType === "image/jpeg" ? "JPEG" : "WebP";
+
+      clearAllFiles();
       setTitle("");
       setDescription("");
       setTagsText("");
+      setIsFeatured(false);
       onSuccess(
-        `Design uploaded (${uploaded.width}×${uploaded.height}, ${Math.max(1, Math.round(uploaded.bytes / 1024))} KB WebP).`
+        `Design uploaded (${total} photo${total === 1 ? "" : "s"}, ${primary.width}×${primary.height} primary, ${totalKb} KB ${formatLabel}).`
       );
     } catch (error) {
-      if (uploadedPublicId) {
-        await cleanupCloudinaryUpload(uploadedPublicId);
+      if (uploadedPublicIds.length > 0) {
+        await Promise.all(uploadedPublicIds.map(cleanupCloudinaryUpload));
       }
       const msg =
         error instanceof Error ? error.message : "Could not upload design.";
       setLocalError(msg);
       onError(msg);
     } finally {
-      setStage(null);
+      setProgressLabel(null);
     }
   }
 
@@ -146,22 +292,21 @@ export function UploadDesignCard({
       aria-labelledby="upload-design-heading"
       className="min-w-0 rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2
-            id="upload-design-heading"
-            className="font-display text-xl font-semibold text-foreground"
-          >
-            Upload design
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Resizes to ≤2000px WebP in your browser, strips EXIF, and uploads to{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-[11px]">
-              cement-designs/
-            </code>
-            .
-          </p>
-        </div>
+      <div>
+        <h2
+          id="upload-design-heading"
+          className="font-display text-xl font-semibold text-foreground"
+        >
+          Upload design
+        </h2>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          Add up to {MAX_SLIDES_PER_DESIGN} photos per design. Resizes to
+          ≤2560px WebP (Safari JPEG fallback), strips EXIF, and uploads to{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-[11px]">
+            cement-designs/
+          </code>
+          .
+        </p>
       </div>
 
       {!cloudinaryConfigured && (
@@ -176,37 +321,35 @@ export function UploadDesignCard({
       )}
 
       <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-        <div>
-          <label
-            htmlFor="admin-upload-file"
-            className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
-          >
-            Design photo
-          </label>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="admin-upload-file"
+              className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
+            >
+              Design photos
+            </label>
+            {pendingFiles.length > 0 && pendingFiles.length < MAX_SLIDES_PER_DESIGN && (
+              <label
+                htmlFor="admin-upload-file"
+                className="cursor-pointer text-xs font-medium text-foreground underline underline-offset-2 transition hover:opacity-80"
+              >
+                + Add more
+              </label>
+            )}
+          </div>
 
-          {previewUrl && selectedFile ? (
-            <div className="relative overflow-hidden rounded-xl border border-border bg-muted/40">
-              <img
-                src={previewUrl}
-                alt="Selected design preview"
-                className="max-h-56 w-full object-contain bg-muted/30"
-              />
-              <div className="flex items-center justify-between gap-2 border-t border-border bg-card px-3 py-2 text-xs">
-                <span className="truncate font-medium text-foreground">
-                  {selectedFile.name} (
-                  {Math.max(1, Math.round(selectedFile.size / 1024))} KB original)
-                </span>
-                <button
-                  type="button"
-                  onClick={clearSelectedFile}
-                  disabled={busy}
-                  aria-label="Remove selected file"
-                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            </div>
+          {pendingFiles.length > 0 ? (
+            <DesignSlidesManager
+              slides={pendingFiles.map((item) => ({
+                key: item.key,
+                previewUrl: item.previewUrl,
+                label: item.file.name,
+              }))}
+              disabled={busy}
+              onReorder={handleReorder}
+              onRemove={handleRemove}
+            />
           ) : (
             <label
               htmlFor="admin-upload-file"
@@ -214,10 +357,10 @@ export function UploadDesignCard({
             >
               <ImagePlus className="size-7 text-muted-foreground" />
               <span className="mt-2 text-sm font-medium text-foreground">
-                Choose a JPG, PNG, or WebP photo
+                Choose 1–{MAX_SLIDES_PER_DESIGN} JPG, PNG, or WebP photos
               </span>
               <span className="mt-0.5 text-xs text-muted-foreground">
-                Automatically compressed before upload
+                Automatically compressed before upload · Slide #1 is Primary
               </span>
             </label>
           )}
@@ -226,12 +369,10 @@ export function UploadDesignCard({
             ref={fileInputRef}
             id="admin-upload-file"
             type="file"
+            multiple
             accept="image/jpeg,image/png,image/webp,image/avif,image/*"
-            disabled={busy}
-            onChange={(e) => {
-              setLocalError(null);
-              setSelectedFile(e.target.files?.[0] ?? null);
-            }}
+            disabled={busy || pendingFiles.length >= MAX_SLIDES_PER_DESIGN}
+            onChange={(e) => appendFiles(e.target.files)}
             className="sr-only"
           />
         </div>
@@ -317,6 +458,13 @@ export function UploadDesignCard({
             placeholder="e.g. peacock, floral, exterior"
             className="h-10 w-full rounded-xl border border-input bg-background px-3.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-60"
           />
+          <TagSuggestionsChips
+            existingImages={existingImages}
+            categoryId={categoryId}
+            tagsText={tagsText}
+            disabled={busy}
+            onChangeTagsText={setTagsText}
+          />
           {normalizedPreviewTags.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {normalizedPreviewTags.map((tag) => (
@@ -331,6 +479,25 @@ export function UploadDesignCard({
           )}
         </div>
 
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5">
+          <span className="flex items-center gap-2 text-xs font-medium text-foreground">
+            <Star className={`size-4 ${isFeatured ? "fill-amber-500 text-amber-500" : "text-muted-foreground"}`} />
+            <span>
+              Featured design
+              <span className="block text-[11px] font-normal text-muted-foreground">
+                Shown ahead of standard designs in Home &amp; Category feeds
+              </span>
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={isFeatured}
+            disabled={busy}
+            onChange={(e) => setIsFeatured(e.target.checked)}
+            className="size-4 accent-primary"
+          />
+        </label>
+
         {localError && (
           <p
             role="alert"
@@ -342,18 +509,26 @@ export function UploadDesignCard({
 
         <button
           type="submit"
-          disabled={busy || !cloudinaryConfigured || categories.length === 0}
+          disabled={
+            busy ||
+            !cloudinaryConfigured ||
+            categories.length === 0 ||
+            pendingFiles.length === 0
+          }
           className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {busy && stage ? (
+          {busy && progressLabel ? (
             <>
               <Loader2 className="size-4 animate-spin" />
-              <span>{STAGE_LABEL[stage]}</span>
+              <span>{progressLabel}</span>
             </>
           ) : (
             <>
               <Upload className="size-4" />
-              <span>Upload design</span>
+              <span>
+                Upload design
+                {pendingFiles.length > 1 ? ` (${pendingFiles.length} photos)` : ""}
+              </span>
             </>
           )}
         </button>

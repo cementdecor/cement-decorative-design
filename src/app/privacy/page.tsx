@@ -72,6 +72,11 @@ export default function PrivacyPage() {
                 are private to your account and reflected only in aggregate appreciation counts.
               </li>
               <li>
+                <span className="font-medium text-foreground">Personalization &amp; popular designs:</span>{" "}
+                For signed-in users, your saved favorites and WhatsApp inquiries are stored to
+                recommend related designs and calculate popular designs.
+              </li>
+              <li>
                 <span className="font-medium text-foreground">Comments:</span> Comments you post on
                 a design appear publicly with your display name and post date. You can delete your
                 own comments anytime.

@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
-  CheckCircle2,
   ExternalLink,
   FolderOpen,
   Heart,
@@ -12,17 +11,23 @@ import {
   Layers,
   MessageSquare,
   SlidersHorizontal,
-  X,
-  AlertCircle,
+  Sparkles,
 } from "lucide-react";
+import { AdminToast, type AdminToastMessage } from "./AdminToast";
 import { BeforeAfterPanel } from "./BeforeAfterPanel";
 import { CategoriesPanel } from "./CategoriesPanel";
+import { HeroShowcasePanel } from "./HeroShowcasePanel";
 import { ImagesTablePanel } from "./ImagesTablePanel";
 import { ModerationPanel } from "./ModerationPanel";
 import { UploadDesignCard } from "./UploadDesignCard";
 import type { AdminDashboardData } from "./types";
 
-type AdminTab = "designs" | "categories" | "before-after" | "moderation";
+type AdminTab =
+  | "designs"
+  | "hero"
+  | "categories"
+  | "before-after"
+  | "moderation";
 
 interface AdminDashboardClientProps {
   data: AdminDashboardData;
@@ -31,18 +36,25 @@ interface AdminDashboardClientProps {
 export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTab>("designs");
-  const [banner, setBanner] = useState<{
-    kind: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [toast, setToast] = useState<AdminToastMessage | null>(null);
+  const toastSeqRef = useRef(0);
+
+  const showToast = useCallback((kind: "success" | "error", text: string) => {
+    toastSeqRef.current += 1;
+    setToast({ id: toastSeqRef.current, kind, text });
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToast((current) => (current?.id === id ? null : current));
+  }, []);
 
   function handleSuccess(text: string) {
-    setBanner({ kind: "success", text });
+    showToast("success", text);
     router.refresh();
   }
 
   function handleError(text: string, shouldRefresh = false) {
-    setBanner({ kind: "error", text });
+    showToast("error", text);
     if (shouldRefresh) {
       router.refresh();
     }
@@ -53,6 +65,11 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
   const beforeAfterActive = Boolean(
     data.beforeAfter.beforePublicId && data.beforeAfter.afterImageId
   );
+  const heroPinnedCount = [
+    data.heroShowcase.slot1Id,
+    data.heroShowcase.slot2Id,
+    data.heroShowcase.slot3Id,
+  ].filter(Boolean).length;
 
   const tabs: Array<{
     id: AdminTab;
@@ -65,6 +82,12 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
       label: "Designs & Upload",
       badge: String(data.images.length),
       icon: ImageIcon,
+    },
+    {
+      id: "hero",
+      label: "Hero Showcase",
+      badge: `${heroPinnedCount}/3 pinned`,
+      icon: Sparkles,
     },
     {
       id: "categories",
@@ -152,46 +175,17 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
             {moderationCount}
           </dd>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {data.stats.totalComments} comments · {data.stats.totalFeedback} feedback
+            {data.stats.totalComments} {data.stats.totalComments === 1 ? "comment" : "comments"} · {data.stats.totalFeedback} feedback
             {!data.commentsEnabled && " · Comments off"}
           </p>
         </div>
       </dl>
 
-      {/* Status Banner */}
-      {banner && (
-        <div
-          role={banner.kind === "error" ? "alert" : "status"}
-          className={`mt-5 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-            banner.kind === "error"
-              ? "border-destructive/30 bg-destructive/10 text-destructive"
-              : "border-whatsapp/30 bg-whatsapp/10 text-foreground"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {banner.kind === "error" ? (
-              <AlertCircle className="size-4 shrink-0 text-destructive" />
-            ) : (
-              <CheckCircle2 className="size-4 shrink-0 text-whatsapp" />
-            )}
-            <span className="font-medium">{banner.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            aria-label="Dismiss message"
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-black/5 hover:text-foreground"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-      )}
-
       {/* Navigation Tabs */}
       <div
         role="tablist"
         aria-label="Admin sections"
-        className="mt-6 flex flex-wrap gap-2 border-b border-border pb-4"
+        className="no-scrollbar mt-6 flex flex-nowrap gap-2 overflow-x-auto border-b border-border pb-4 sm:flex-wrap"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -205,7 +199,7 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
               aria-selected={active}
               aria-controls={`admin-panel-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium transition ${
+              className={`inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-medium transition ${
                 active
                   ? "bg-primary text-primary-foreground shadow-xs"
                   : "border border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -238,6 +232,7 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
           >
             <UploadDesignCard
               categories={data.categories}
+              existingImages={data.images}
               cloudinaryConfigured={data.cloudinaryConfigured}
               onSuccess={handleSuccess}
               onError={handleError}
@@ -246,6 +241,24 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
               images={data.images}
               categories={data.categories}
               beforeAfterAfterId={data.beforeAfter.afterImageId}
+              heroShowcase={data.heroShowcase}
+              cloudinaryConfigured={data.cloudinaryConfigured}
+              onSuccess={handleSuccess}
+              onError={handleError}
+            />
+          </div>
+        )}
+
+        {activeTab === "hero" && (
+          <div
+            role="tabpanel"
+            id="admin-panel-hero"
+            aria-labelledby="admin-tab-hero"
+          >
+            <HeroShowcasePanel
+              heroShowcase={data.heroShowcase}
+              images={data.images}
+              categories={data.categories}
               onSuccess={handleSuccess}
               onError={handleError}
             />
@@ -300,6 +313,8 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
           </div>
         )}
       </div>
+
+      <AdminToast toast={toast} onDismiss={dismissToast} />
     </main>
   );
 }

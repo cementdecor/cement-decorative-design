@@ -3,9 +3,9 @@
 import Link from "next/link";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -15,7 +15,6 @@ import {
   Heart,
   Link2,
   Loader2,
-  Maximize2,
   MessageCircle,
   MessageSquare,
   Send,
@@ -26,8 +25,10 @@ import {
 import {
   createCommentAction,
   deleteOwnCommentAction,
+  recordInquiryAction,
 } from "@/app/actions/interactions";
 import { DesignCard } from "@/components/DesignCard";
+import { DesignImageCarousel } from "@/components/DesignImageCarousel";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { useViewer } from "@/components/ViewerProvider";
 import {
@@ -37,16 +38,25 @@ import {
   safeHdUrl,
 } from "@/lib/admin-helpers";
 import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
-import type { FeedImageItem, PublicComment } from "@/lib/feed";
+import type {
+  DesignDetailItem,
+  DesignSlide,
+  FeedImageItem,
+  PublicComment,
+  SimpleFeedBatch,
+} from "@/lib/feed";
 import { getSanitizedDisplayName } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/client";
 
+const SIMILAR_BATCH_LIMIT = 16;
+
 interface DesignDetailContentProps {
-  design: FeedImageItem;
+  design: FeedImageItem | DesignDetailItem;
   mode: "modal" | "page";
   commentsEnabled?: boolean;
   initialComments?: PublicComment[];
   initialSimilar?: FeedImageItem[];
+  initialSimilarHasMore?: boolean;
   onSelectDesign?: (item: FeedImageItem) => void;
   onNavigateAway?: () => void;
   onClose?: () => void;
@@ -58,6 +68,7 @@ export function DesignDetailContent({
   commentsEnabled: commentsEnabledProp,
   initialComments,
   initialSimilar,
+  initialSimilarHasMore = false,
   onSelectDesign,
   onNavigateAway,
   onClose,
@@ -80,13 +91,71 @@ export function DesignDetailContent({
     commentsEnabledProp ?? viewerCommentsEnabled;
   const favorited = isFavorited(design.id);
 
-  const thumbUrl = design.thumbUrl ?? safeFeedThumbUrl(design.cloudinaryPublicId);
-  const hdUrl = safeHdUrl(design.cloudinaryPublicId);
+  const primarySlide = useMemo<DesignSlide | null>(() => {
+    if ("slides" in design && Array.isArray(design.slides) && design.slides[0]) {
+      return design.slides[0];
+    }
+    const thumbUrl = design.thumbUrl ?? safeFeedThumbUrl(design.cloudinaryPublicId);
+    const hdUrl = safeHdUrl(design.cloudinaryPublicId);
+    if (!thumbUrl || !hdUrl) return null;
+    return {
+      id: `primary-${design.id}`,
+      cloudinaryPublicId: design.cloudinaryPublicId,
+      thumbUrl,
+      hdUrl,
+      width: design.width,
+      height: design.height,
+      sortOrder: 0,
+    };
+  }, [design]);
 
-  const [hdLoaded, setHdLoaded] = useState(false);
-  const [hdError, setHdError] = useState(false);
+  const ssrSlides = useMemo<DesignSlide[]>(() => {
+    if ("slides" in design && Array.isArray(design.slides) && design.slides.length > 0) {
+      return design.slides;
+    }
+    return primarySlide ? [primarySlide] : [];
+  }, [design, primarySlide]);
+
+  const [slides, setSlides] = useState<DesignSlide[]>(ssrSlides);
+  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const hdImgRef = useRef<HTMLImageElement>(null);
+
+  useEffect(() => {
+    setSlides(ssrSlides);
+    setActiveSlideIndex(0);
+  }, [design.id, ssrSlides]);
+
+  // In modal mode, fetch remaining slides ONLY when the design has multiple photos.
+  useEffect(() => {
+    if (mode !== "modal") return;
+    if ("slides" in design && Array.isArray(design.slides) && design.slides.length > 1) {
+      return;
+    }
+    if ((design.slideCount ?? 1) <= 1) return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    fetch(`/api/images/${design.id}/slides`, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json().catch(() => null)) as {
+          slides?: DesignSlide[];
+        } | null;
+      })
+      .then((payload) => {
+        if (!active || !payload?.slides?.length) return;
+        setSlides(payload.slides);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [design, mode]);
 
   const [shareUrl, setShareUrl] = useState(
     () => `${SITE_CONFIG.siteUrl.replace(/\/+$/, "")}/design/${design.id}`
@@ -116,11 +185,20 @@ export function DesignDetailContent({
     el.style.height = `${Math.max(76, Math.min(el.scrollHeight, 260))}px`;
   }, [commentBody]);
 
+  // "More like this" — 3-tier random grouping with explicit "Show more" (zero repeats)
   const [similarItems, setSimilarItems] = useState<FeedImageItem[]>(
     () => initialSimilar ?? []
   );
+  const [similarHasMore, setSimilarHasMore] = useState<boolean>(
+    initialSimilarHasMore
+  );
   const [similarLoading, setSimilarLoading] = useState(
     mode === "modal" && initialSimilar === undefined
+  );
+  const [similarLoadingMore, setSimilarLoadingMore] = useState(false);
+  const [similarError, setSimilarError] = useState<string | null>(null);
+  const shownSimilarIdsRef = useRef<Set<string>>(
+    new Set((initialSimilar ?? []).map((item) => item.id))
   );
 
   useEffect(() => {
@@ -129,14 +207,6 @@ export function DesignDetailContent({
       setCanWebShare(typeof navigator.share === "function");
     }
   }, [design.id]);
-
-  // Check if HD image is already cached on initial mount / src ready.
-  useEffect(() => {
-    const img = hdImgRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      setHdLoaded(true);
-    }
-  }, [design.id, hdUrl]);
 
   useEffect(() => {
     if (initialComments !== undefined) {
@@ -148,9 +218,13 @@ export function DesignDetailContent({
   useEffect(() => {
     if (initialSimilar !== undefined) {
       setSimilarItems(initialSimilar);
+      setSimilarHasMore(initialSimilarHasMore);
       setSimilarLoading(false);
+      shownSimilarIdsRef.current = new Set(
+        initialSimilar.map((item) => item.id)
+      );
     }
-  }, [design.id, initialSimilar]);
+  }, [design.id, initialSimilar, initialSimilarHasMore]);
 
   useEffect(() => {
     if (mode === "page") {
@@ -262,27 +336,36 @@ export function DesignDetailContent({
     };
   }, [design.id, user]);
 
-  // Fetch "More like this" in modal mode via cached API endpoint.
+  // Fetch initial "More like this" in modal mode.
   useEffect(() => {
     if (mode !== "modal") return;
 
     const controller = new AbortController();
     let active = true;
     setSimilarLoading(true);
+    setSimilarError(null);
     setSimilarItems([]);
+    setSimilarHasMore(false);
+    shownSimilarIdsRef.current = new Set();
 
     fetch(`/api/images/${design.id}/similar`, { signal: controller.signal })
       .then(async (res) => {
-        if (!res.ok) return { items: [] as FeedImageItem[] };
-        return (await res.json()) as { items?: FeedImageItem[] };
+        if (!res.ok) return { items: [] as FeedImageItem[], hasMore: false };
+        return (await res.json()) as Partial<SimpleFeedBatch>;
       })
       .then((payload) => {
         if (!active) return;
-        setSimilarItems(Array.isArray(payload.items) ? payload.items : []);
+        const items = Array.isArray(payload.items) ? payload.items : [];
+        setSimilarItems(items);
+        setSimilarHasMore(Boolean(payload.hasMore));
+        shownSimilarIdsRef.current = new Set(items.map((item) => item.id));
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        if (active) setSimilarItems([]);
+        if (active) {
+          setSimilarItems([]);
+          setSimilarHasMore(false);
+        }
       })
       .finally(() => {
         if (active) setSimilarLoading(false);
@@ -293,6 +376,47 @@ export function DesignDetailContent({
       controller.abort();
     };
   }, [design.id, mode]);
+
+  async function handleShowMoreSimilar() {
+    if (similarLoadingMore || !similarHasMore) return;
+    setSimilarLoadingMore(true);
+    setSimilarError(null);
+
+    try {
+      const res = await fetch(`/api/images/${design.id}/similar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exclude: Array.from(shownSimilarIdsRef.current),
+          limit: SIMILAR_BATCH_LIMIT,
+        }),
+      });
+      const payload = (await res.json().catch(() => null)) as
+        | (Partial<SimpleFeedBatch> & { error?: string })
+        | null;
+
+      if (!res.ok) {
+        throw new Error(payload?.error || "Could not load more designs.");
+      }
+
+      const fresh = (payload?.items ?? []).filter(
+        (item) => !shownSimilarIdsRef.current.has(item.id)
+      );
+      for (const item of fresh) {
+        shownSimilarIdsRef.current.add(item.id);
+      }
+      if (fresh.length > 0) {
+        setSimilarItems((prev) => [...prev, ...fresh]);
+      }
+      setSimilarHasMore(Boolean(payload?.hasMore));
+    } catch (err) {
+      setSimilarError(
+        err instanceof Error ? err.message : "Could not load more designs."
+      );
+    } finally {
+      setSimilarLoadingMore(false);
+    }
+  }
 
   const designTitle = design.title || design.categoryName;
   const altText =
@@ -306,6 +430,13 @@ export function DesignDetailContent({
   const studioInquiryUrl = getWhatsAppUrl(
     `Hello ${SITE_CONFIG.artisan.name}, I liked this cement design (${designTitle}) and would like to discuss a project: ${shareUrl}`
   );
+
+  function handleInquiryClick() {
+    // Fire-and-forget when signed in; never blocks opening WhatsApp.
+    if (user) {
+      void recordInquiryAction(design.id);
+    }
+  }
 
   async function copyLinkToClipboard() {
     try {
@@ -454,16 +585,6 @@ export function DesignDetailContent({
     onNavigateAway?.();
   }
 
-  const ratio = design.width / Math.max(1, design.height);
-  const imageBoxStyle: CSSProperties = {
-    aspectRatio: `${design.width} / ${design.height}`,
-    width: `min(100%, calc(var(--design-max-h) * ${ratio}))`,
-  };
-  const maxHeightVarClass =
-    mode === "modal"
-      ? "[--design-max-h:42dvh] lg:[--design-max-h:66dvh]"
-      : "[--design-max-h:50dvh] lg:[--design-max-h:74dvh]";
-
   const categoryBadge = design.categorySlug ? (
     <Link
       href={`/category/${design.categorySlug}`}
@@ -504,7 +625,7 @@ export function DesignDetailContent({
 
   return (
     <div className={mode === "modal" ? undefined : "space-y-12"}>
-      {/* Single Sticky Modal Top Bar — always reachable on mobile & desktop, zero duplicate DOM */}
+      {/* Single Sticky Modal Top Bar */}
       {mode === "modal" && (
         <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-card/95 px-4 py-2.5 backdrop-blur-md sm:px-6 lg:py-3">
           {categoryBadge}
@@ -520,68 +641,19 @@ export function DesignDetailContent({
             : "grid overflow-hidden rounded-2xl border border-border bg-card shadow-soft lg:grid-cols-[minmax(0,1.25fr)_minmax(360px,1fr)]"
         }
       >
-        {/* Left: Progressive Thumb-to-HD Image Stage */}
-        <div
-          className={`relative flex min-w-0 items-center justify-center bg-secondary/35 p-3 sm:p-5 lg:p-6 ${maxHeightVarClass}`}
-        >
-          {thumbUrl ? (
-            <button
-              type="button"
-              onClick={() => setLightboxOpen(true)}
-              aria-label={`View ${designTitle} full screen`}
-              className="group/stage relative block cursor-zoom-in overflow-hidden rounded-xl bg-muted text-left shadow-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              style={imageBoxStyle}
-            >
-              <img
-                src={thumbUrl}
-                alt={altText}
-                width={design.width}
-                height={design.height}
-                decoding="async"
-                className="h-full w-full object-cover"
-              />
-              {hdUrl && !hdError && (
-                <img
-                  key={hdUrl}
-                  ref={hdImgRef}
-                  src={hdUrl}
-                  alt={altText}
-                  width={design.width}
-                  height={design.height}
-                  decoding="async"
-                  onLoad={() => setHdLoaded(true)}
-                  onError={() => setHdError(true)}
-                  className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
-                    hdLoaded ? "opacity-100" : "opacity-0"
-                  }`}
-                />
-              )}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex size-8 items-center justify-center rounded-full bg-black/55 text-white opacity-85 shadow-2xs backdrop-blur-xs transition group-hover/stage:scale-105 group-hover/stage:opacity-100 sm:opacity-0 sm:group-hover/stage:opacity-100 sm:group-focus-visible/stage:opacity-100"
-              >
-                <Maximize2 className="size-3.5" />
-              </span>
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-black/[0.06]"
-              />
-            </button>
-          ) : (
-            <div
-              className="relative overflow-hidden rounded-xl bg-muted shadow-soft"
-              style={imageBoxStyle}
-            >
-              <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#efefef] to-[#e3e1dc] p-6 text-center text-sm text-muted-foreground">
-                Preview unavailable
-              </div>
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-black/[0.06]"
-              />
-            </div>
-          )}
-        </div>
+        {/* Left: Amazon/Flipkart-style Swipeable Carousel */}
+        <DesignImageCarousel
+          slides={slides}
+          activeIndex={activeSlideIndex}
+          onActiveIndexChange={setActiveSlideIndex}
+          onOpenLightbox={(idx) => {
+            setActiveSlideIndex(idx);
+            setLightboxOpen(true);
+          }}
+          altText={altText}
+          designTitle={designTitle}
+          mode={mode}
+        />
 
         {/* Right: Title, Actions & Comments */}
         <div className="flex min-w-0 flex-col border-t border-border bg-card lg:border-t-0 lg:border-l">
@@ -619,13 +691,13 @@ export function DesignDetailContent({
                 </div>
               )}
 
-              {/* Primary Action Bar — stays cleanly on 1 line across mobile & desktop */}
+              {/* Primary Action Bar */}
               <div className="mt-5 flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={handleFavoriteClick}
                   aria-pressed={favorited}
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition sm:px-3.5 ${
+                  className={`inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold whitespace-nowrap transition sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-xs ${
                     favorited
                       ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90"
                       : "border border-input bg-background text-foreground shadow-2xs hover:bg-accent"
@@ -643,7 +715,7 @@ export function DesignDetailContent({
                   href={whatsappShareUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-whatsapp px-2.5 text-xs font-medium text-whatsapp-foreground shadow-2xs transition hover:brightness-95 sm:px-3.5"
+                  className="inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full bg-whatsapp px-2.5 text-[11px] font-medium whitespace-nowrap text-whatsapp-foreground shadow-2xs transition hover:brightness-95 sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-xs"
                 >
                   <MessageCircle className="size-3.5" />
                   <span>WhatsApp</span>
@@ -652,7 +724,7 @@ export function DesignDetailContent({
                 <button
                   type="button"
                   onClick={copyLinkToClipboard}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:px-3.5"
+                  className="inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full border border-input bg-background px-2.5 text-[11px] font-medium whitespace-nowrap text-foreground shadow-2xs transition hover:bg-accent sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-xs"
                 >
                   {copied ? (
                     <>
@@ -673,7 +745,7 @@ export function DesignDetailContent({
                     onClick={handleWebShare}
                     aria-label="Share design"
                     title="Share design"
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-input bg-background text-foreground shadow-2xs transition hover:bg-accent"
+                    className="inline-flex size-8.5 shrink-0 items-center justify-center rounded-full border border-input bg-background text-foreground shadow-2xs transition hover:bg-accent sm:size-9"
                   >
                     <Share2 className="size-3.5" />
                   </button>
@@ -695,6 +767,7 @@ export function DesignDetailContent({
                 href={studioInquiryUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={handleInquiryClick}
                 className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent"
               >
                 <MessageCircle className="size-3.5 text-whatsapp" />
@@ -708,150 +781,153 @@ export function DesignDetailContent({
                 aria-labelledby={`comments-heading-${design.id}`}
                 className="border-t border-border pt-5"
               >
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  id={`comments-heading-${design.id}`}
-                  className="flex items-center gap-2 font-display text-lg font-semibold text-foreground"
-                >
-                  <MessageSquare className="size-4 text-muted-foreground" />
-                  <span>Comments ({comments.length})</span>
-                </h2>
-              </div>
-
-              {/* Comment Form */}
-              <form onSubmit={handleCommentSubmit} className="mt-3 space-y-2.5">
-                <label
-                  htmlFor={`comment-input-${design.id}`}
-                  className="sr-only"
-                >
-                  Write a comment
-                </label>
-                <textarea
-                  ref={commentTextareaRef}
-                  id={`comment-input-${design.id}`}
-                  rows={2}
-                  value={commentBody}
-                  onChange={(e) => setCommentBody(e.target.value)}
-                  maxLength={MAX_COMMENT_LENGTH}
-                  placeholder={
-                    user
-                      ? `Add a comment as ${user.displayName}…`
-                      : "Sign in with Google to leave a comment…"
-                  }
-                  className="no-scrollbar min-h-[76px] max-h-[260px] w-full resize-none overflow-y-auto rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] text-muted-foreground">
-                    {user
-                      ? `${commentBody.length} / ${MAX_COMMENT_LENGTH} · Public name only`
-                      : "Only your display name is shown — never your email."}
-                  </span>
-
-                  <button
-                    type="submit"
-                    disabled={
-                      postingComment ||
-                      (Boolean(user) && commentBody.trim().length === 0)
-                    }
-                    className="ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-medium text-primary-foreground shadow-2xs transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-55"
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    id={`comments-heading-${design.id}`}
+                    className="flex items-center gap-2 font-display text-lg font-semibold text-foreground"
                   >
-                    {postingComment ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Send className="size-3.5" />
-                    )}
-                    <span>
-                      {user
-                        ? postingComment
-                          ? "Posting…"
-                          : "Post comment"
-                        : "Sign in to comment"}
-                    </span>
-                  </button>
+                    <MessageSquare className="size-4 text-muted-foreground" />
+                    <span>Comments ({comments.length})</span>
+                  </h2>
                 </div>
 
-                {commentError && (
-                  <p
-                    role="alert"
-                    className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+                {/* Comment Form */}
+                <form
+                  onSubmit={handleCommentSubmit}
+                  className="mt-3 space-y-2.5"
+                >
+                  <label
+                    htmlFor={`comment-input-${design.id}`}
+                    className="sr-only"
                   >
-                    {commentError}
-                  </p>
-                )}
-              </form>
-
-              {/* Comments List */}
-              <div className="mt-4">
-                {commentsLoading ? (
-                  <div className="space-y-2.5">
-                    <div className="h-14 animate-pulse rounded-xl bg-muted" />
-                    <div className="h-14 animate-pulse rounded-xl bg-muted" />
-                  </div>
-                ) : comments.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-border bg-background px-4 py-5 text-center text-xs text-muted-foreground">
-                    No comments yet. Be the first to share your thoughts.
-                  </p>
-                ) : (
-                  <ul
-                    className={
-                      mode === "modal"
-                        ? "max-h-72 space-y-2.5 overflow-y-auto pr-1"
-                        : "space-y-2.5"
+                    Write a comment
+                  </label>
+                  <textarea
+                    ref={commentTextareaRef}
+                    id={`comment-input-${design.id}`}
+                    rows={2}
+                    value={commentBody}
+                    onChange={(e) => setCommentBody(e.target.value)}
+                    maxLength={MAX_COMMENT_LENGTH}
+                    placeholder={
+                      user
+                        ? `Add a comment as ${user.displayName}…`
+                        : "Sign in with Google to leave a comment…"
                     }
-                  >
-                    {comments.map((comment) => {
-                      const canDelete = deletableCommentIds.has(comment.id);
-                      const isDeleting = deletingCommentId === comment.id;
+                    className="no-scrollbar min-h-[76px] max-h-[260px] w-full resize-none overflow-y-auto rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
+                  />
 
-                      return (
-                        <li
-                          key={comment.id}
-                          className="rounded-xl border border-border bg-background px-3.5 py-2.5"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                              <span className="font-semibold text-foreground">
-                                {comment.displayName}
-                              </span>
-                              <span className="text-muted-foreground">·</span>
-                              <span className="text-muted-foreground">
-                                {formatAdminDate(comment.createdAt)}
-                              </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-muted-foreground">
+                      {user
+                        ? `${commentBody.length} / ${MAX_COMMENT_LENGTH} · Public name only`
+                        : "Only your display name is shown — never your email."}
+                    </span>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        postingComment ||
+                        (Boolean(user) && commentBody.trim().length === 0)
+                      }
+                      className="ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-medium text-primary-foreground shadow-2xs transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-55"
+                    >
+                      {postingComment ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Send className="size-3.5" />
+                      )}
+                      <span>
+                        {user
+                          ? postingComment
+                            ? "Posting…"
+                            : "Post comment"
+                          : "Sign in to comment"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {commentError && (
+                    <p
+                      role="alert"
+                      className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+                    >
+                      {commentError}
+                    </p>
+                  )}
+                </form>
+
+                {/* Comments List */}
+                <div className="mt-4">
+                  {commentsLoading ? (
+                    <div className="space-y-2.5">
+                      <div className="h-14 animate-pulse rounded-xl bg-muted" />
+                      <div className="h-14 animate-pulse rounded-xl bg-muted" />
+                    </div>
+                  ) : comments.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-border bg-background px-4 py-5 text-center text-xs text-muted-foreground">
+                      No comments yet. Be the first to share your thoughts.
+                    </p>
+                  ) : (
+                    <ul
+                      className={
+                        mode === "modal"
+                          ? "max-h-72 space-y-2.5 overflow-y-auto pr-1"
+                          : "space-y-2.5"
+                      }
+                    >
+                      {comments.map((comment) => {
+                        const canDelete = deletableCommentIds.has(comment.id);
+                        const isDeleting = deletingCommentId === comment.id;
+
+                        return (
+                          <li
+                            key={comment.id}
+                            className="rounded-xl border border-border bg-background px-3.5 py-2.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                                <span className="font-semibold text-foreground">
+                                  {comment.displayName}
+                                </span>
+                                <span className="text-muted-foreground">·</span>
+                                <span className="text-muted-foreground">
+                                  {formatAdminDate(comment.createdAt)}
+                                </span>
+                              </div>
+
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => handleDeleteComment(comment.id)}
+                                  aria-label="Delete your comment"
+                                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                                >
+                                  {isDeleting ? (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="size-3" />
+                                  )}
+                                </button>
+                              )}
                             </div>
-
-                            {canDelete && (
-                              <button
-                                type="button"
-                                disabled={isDeleting}
-                                onClick={() => handleDeleteComment(comment.id)}
-                                aria-label="Delete your comment"
-                                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-                              >
-                                {isDeleting ? (
-                                  <Loader2 className="size-3 animate-spin" />
-                                ) : (
-                                  <Trash2 className="size-3" />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                          <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
-                            {comment.body}
-                          </p>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            </section>
+                            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
+                              {comment.body}
+                            </p>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </section>
             )}
           </div>
         </div>
       </div>
 
-      {/* More Like This */}
+      {/* More Like This (explicit "Show more" — never auto-loads) */}
       {(similarLoading || similarItems.length > 0) && (
         <section
           aria-labelledby={`similar-heading-${design.id}`}
@@ -899,25 +975,54 @@ export function DesignDetailContent({
               ))}
             </div>
           ) : (
-            <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
-              {similarItems.map((item) => (
-                <DesignCard
-                  key={item.id}
-                  item={item}
-                  onSelect={onSelectDesign}
-                />
-              ))}
-            </div>
+            <>
+              <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
+                {similarItems.map((item) => (
+                  <DesignCard
+                    key={item.id}
+                    item={item}
+                    onSelect={onSelectDesign}
+                  />
+                ))}
+              </div>
+
+              {similarError && (
+                <p
+                  role="alert"
+                  className="mt-4 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-2.5 text-center text-xs font-medium text-destructive"
+                >
+                  {similarError}
+                </p>
+              )}
+
+              {similarHasMore && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={similarLoadingMore}
+                    onClick={() => void handleShowMoreSimilar()}
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input bg-card px-6 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
+                  >
+                    {similarLoadingMore && (
+                      <Loader2 className="size-4 animate-spin" />
+                    )}
+                    <span>
+                      {similarLoadingMore ? "Loading…" : "Show more"}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
+
       <ImageLightbox
         open={lightboxOpen}
-        src={hdUrl && !hdError ? hdUrl : thumbUrl}
-        fallbackSrc={thumbUrl}
+        slides={slides}
+        initialIndex={activeSlideIndex}
+        onIndexChange={setActiveSlideIndex}
         alt={altText}
-        width={design.width}
-        height={design.height}
         title={designTitle}
         onClose={() => setLightboxOpen(false)}
       />

@@ -128,8 +128,10 @@ export default async function CategoryPage({
 
       <section className="mt-8" aria-labelledby="latest-designs-heading">
         <GalleryFeed
+          feedMode="category"
           initialItems={initialFeed.items}
           initialNextCursor={initialFeed.nextCursor}
+          initialHasMore={Boolean(initialFeed.nextCursor)}
           categorySlug={category.slug}
           categoryName={category.name}
         />

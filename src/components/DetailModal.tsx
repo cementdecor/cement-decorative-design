@@ -64,6 +64,32 @@ function hasScrollableDescendant(
   return false;
 }
 
+function hasHorizontalScrollableDescendant(
+  target: EventTarget | null,
+  boundaryEl: HTMLElement
+): boolean {
+  let current: HTMLElement | null =
+    target instanceof HTMLElement
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+
+  while (current && current !== boundaryEl) {
+    const overflowX = window.getComputedStyle(current).overflowX;
+    if (
+      (overflowX === "auto" ||
+        overflowX === "scroll" ||
+        overflowX === "overlay") &&
+      current.scrollWidth > current.clientWidth + 1
+    ) {
+      return true;
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
 function dampRubberBandOffset(rawDelta: number): number {
   if (rawDelta === 0) return 0;
   const sign = rawDelta > 0 ? 1 : -1;
@@ -296,7 +322,18 @@ export function DetailModal({
       const deltaY = normalizeWheelDeltaY(e, container);
       if (deltaY === 0) return;
 
-      if (wheelAccumPx === 0 && Math.abs(e.deltaX) > Math.abs(deltaY)) {
+      if (
+        wheelAccumPx === 0 &&
+        Math.abs(e.deltaX) > Math.abs(deltaY)
+      ) {
+        return;
+      }
+
+      if (
+        wheelAccumPx === 0 &&
+        Math.abs(e.deltaX) > 4 &&
+        hasHorizontalScrollableDescendant(target, container)
+      ) {
         return;
       }
 
@@ -429,7 +466,8 @@ export function DetailModal({
       if (
         touchRubberEdge === null &&
         Math.abs(dx) > Math.abs(dy) &&
-        Math.abs(dx) >= TOUCH_DRAG_SLOP_PX
+        (Math.abs(dx) >= TOUCH_DRAG_SLOP_PX ||
+          hasHorizontalScrollableDescendant(e.target, container))
       ) {
         touchMode = "none";
         return;

@@ -138,7 +138,8 @@ export function BeforeAfterPanel({
       if (pendingBeforeFile) {
         const uploaded = await uploadImageToCloudinary(
           pendingBeforeFile,
-          (next) => setStage(next)
+          (next) => setStage(next),
+          { maxDimension: 2000, quality: 0.85 }
         );
         uploadedNewPublicId = uploaded.publicId;
         beforePublicId = uploaded.publicId;

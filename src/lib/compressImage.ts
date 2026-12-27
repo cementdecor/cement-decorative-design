@@ -9,12 +9,17 @@ export interface CompressImageOptions {
   quality?: number;
 }
 
-const DEFAULT_MAX_DIMENSION = 2000;
-const DEFAULT_QUALITY = 0.85;
+const DEFAULT_MAX_DIMENSION = 2560;
+const DEFAULT_QUALITY = 0.9;
 
 function loadImageFallback(
   file: Blob
-): Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void; cleanup: () => void }> {
+): Promise<{
+  width: number;
+  height: number;
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  cleanup: () => void;
+}> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -56,8 +61,10 @@ async function decodeImageSource(file: Blob) {
 }
 
 /**
- * Resizes an image on the client to at most 2000px on its longest side and encodes it as WebP.
- * Also strips EXIF/GPS metadata by redrawing through canvas.
+ * Resizes an image on the client to at most 2560px on its longest side (configurable via
+ * `options`) and encodes as WebP (q=0.90). Falls back to JPEG if the browser (e.g. Safari/iOS)
+ * does not support WebP canvas encoding so huge uncompressed PNGs are never uploaded.
+ * Redrawing through canvas also strips EXIF/GPS metadata.
  */
 export async function compressImage(
   file: File,
@@ -102,18 +109,34 @@ export async function compressImage(
     ctx.imageSmoothingQuality = "high";
     decoded.draw(ctx, width, height);
 
-    const blob = await new Promise<Blob | null>((resolve) => {
+    let blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(resolve, "image/webp", quality);
     });
 
-    if (!blob) {
-      throw new Error("Failed to encode compressed WebP image.");
+    // Safari / iOS may silently return image/png or null when asked for image/webp.
+    if (!blob || blob.type !== "image/webp") {
+      // Fill with white before JPEG encoding so transparent PNGs do not turn black.
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+      decoded.draw(ctx, width, height);
+      blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob(resolve, "image/jpeg", quality);
+      });
     }
 
-    const ext = blob.type === "image/jpeg" ? "jpg" : "webp";
+    if (!blob) {
+      throw new Error("Failed to encode compressed image.");
+    }
+
+    const mimeType =
+      blob.type === "image/jpeg" || blob.type === "image/png" || blob.type === "image/webp"
+        ? blob.type
+        : "image/jpeg";
+    const ext =
+      mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : "webp";
     const baseName = file.name ? file.name.replace(/\.[^.]+$/, "") : "design";
     const compressedFile = new File([blob], `${baseName}.${ext}`, {
-      type: blob.type || "image/webp",
+      type: mimeType,
       lastModified: Date.now(),
     });
 

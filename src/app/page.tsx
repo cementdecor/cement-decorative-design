@@ -13,9 +13,9 @@ import {
   DEFAULT_FEED_LIMIT,
   getBeforeAfterShowcase,
   getCategories,
-  getFeedPage,
+  getHeroShowcase,
+  getHomeFeedPage,
   getSiteStats,
-  type FeedImageItem,
 } from "@/lib/feed";
 import {
   DEFAULT_OG_IMAGE,
@@ -26,8 +26,8 @@ import {
 export const revalidate = 86400;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const initialFeed = await getFeedPage({ limit: DEFAULT_FEED_LIMIT });
-  const leadItem = pickHeroShowcase(initialFeed.items)[0];
+  const heroItems = await getHeroShowcase();
+  const leadItem = heroItems[0];
   const ogImage = leadItem
     ? getOgImageDescriptor(
         leadItem.cloudinaryPublicId,
@@ -76,39 +76,15 @@ const HERO_FALLBACK_FRAMES = [
   },
 ] as const;
 
-function pickHeroShowcase(items: FeedImageItem[]): FeedImageItem[] {
-  const withThumbs = items.filter((item) => item.thumbUrl !== null);
-  const picked: FeedImageItem[] = [];
-  const seenCategories = new Set<string>();
-
-  // Prefer variety across categories first, then fill from latest items.
-  for (const item of withThumbs) {
-    if (!seenCategories.has(item.categoryId)) {
-      picked.push(item);
-      seenCategories.add(item.categoryId);
-      if (picked.length === 3) return picked;
-    }
-  }
-
-  for (const item of withThumbs) {
-    if (!picked.some((p) => p.id === item.id)) {
-      picked.push(item);
-      if (picked.length === 3) return picked;
-    }
-  }
-
-  return picked;
-}
-
 export default async function HomePage() {
-  const [stats, categories, beforeAfter, initialFeed] = await Promise.all([
-    getSiteStats(),
-    getCategories(),
-    getBeforeAfterShowcase(),
-    getFeedPage({ limit: DEFAULT_FEED_LIMIT }),
-  ]);
-
-  const heroItems = pickHeroShowcase(initialFeed.items);
+  const [stats, categories, beforeAfter, heroItems, initialFeed] =
+    await Promise.all([
+      getSiteStats(),
+      getCategories(),
+      getBeforeAfterShowcase(),
+      getHeroShowcase(),
+      getHomeFeedPage({ excludeIds: [], limit: DEFAULT_FEED_LIMIT }),
+    ]);
 
   if (heroItems.length > 0 && isCloudinaryConfigured()) {
     preconnect("https://res.cloudinary.com");
@@ -197,11 +173,7 @@ export default async function HomePage() {
                 <Link
                   key={item.id}
                   prefetch={false}
-                  href={
-                    item.categorySlug
-                      ? `/category/${item.categorySlug}`
-                      : "#galleryStart"
-                  }
+                  href={`/design/${item.id}`}
                   className={`group relative ${aspectClass} w-full overflow-hidden rounded-xl border border-border/70 bg-muted shadow-soft`}
                 >
                   <img
@@ -266,8 +238,10 @@ export default async function HomePage() {
           className="scroll-mt-32 md:scroll-mt-24"
         >
           <GalleryFeed
+            feedMode="home"
             initialItems={initialFeed.items}
-            initialNextCursor={initialFeed.nextCursor}
+            initialNextCursor={null}
+            initialHasMore={initialFeed.hasMore}
             enableSearchListener
             headingTitle="Latest designs"
           />

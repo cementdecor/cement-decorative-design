@@ -86,9 +86,9 @@ export default async function DesignPage({
     notFound();
   }
 
-  const [design, similar, commentsEnabled, comments] = await Promise.all([
+  const [design, similarBatch, commentsEnabled, comments] = await Promise.all([
     getDesignById(id),
-    getSimilarDesigns(id, DEFAULT_SIMILAR_LIMIT),
+    getSimilarDesigns(id, { limit: DEFAULT_SIMILAR_LIMIT }),
     getCommentsEnabled(),
     getPublicComments(id),
   ]);
@@ -130,7 +130,8 @@ export default async function DesignPage({
         mode="page"
         commentsEnabled={commentsEnabled}
         initialComments={commentsEnabled ? comments : []}
-        initialSimilar={similar ?? []}
+        initialSimilar={similarBatch?.items ?? []}
+        initialSimilarHasMore={similarBatch?.hasMore ?? false}
       />
     </main>
   );

@@ -15,6 +15,7 @@ export const MAX_TAGS_COUNT = 30;
 export const MAX_TAG_LENGTH = 40;
 export const MAX_COMMENT_LENGTH = 500;
 export const MAX_FEEDBACK_LENGTH = 1000;
+export const MAX_SLIDES_PER_DESIGN = 10;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -111,4 +112,38 @@ export function safeOgImageUrl(
   publicId: string | null | undefined
 ): string | null {
   return buildSafeCloudinaryUrl(publicId, getOgImageUrl);
+}
+
+export interface RawSlideMappingRow {
+  id: string;
+  image_id?: string;
+  cloudinary_public_id: string;
+  width: number;
+  height: number;
+  sort_order: number;
+  created_at?: string;
+}
+
+export interface MappedAdminSlide {
+  id: string;
+  imageId?: string;
+  cloudinaryPublicId: string;
+  thumbUrl: string | null;
+  width: number;
+  height: number;
+  sortOrder: number;
+  createdAt?: string;
+}
+
+export function safeSlideMapping(row: RawSlideMappingRow): MappedAdminSlide {
+  return {
+    id: row.id,
+    ...(row.image_id ? { imageId: row.image_id } : {}),
+    cloudinaryPublicId: row.cloudinary_public_id,
+    thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+    width: row.width,
+    height: row.height,
+    sortOrder: row.sort_order,
+    ...(row.created_at ? { createdAt: row.created_at } : {}),
+  };
 }

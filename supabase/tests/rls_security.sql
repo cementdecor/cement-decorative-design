@@ -13,12 +13,21 @@ declare
   v_user_c_id uuid := gen_random_uuid();
   v_cat_id uuid;
   v_img_id uuid;
+  v_v2_img_id uuid;
+  v_v2_img_2_id uuid;
   v_comment_id uuid;
+  v_slide_ids uuid[];
+  v_slide_1_id uuid;
+  v_slide_2_id uuid;
+  v_deleted_pub text;
+  v_primary_pub text;
+  v_hero_slot uuid;
   v_count bigint;
   v_role text;
   v_display text;
   v_tags text[];
   v_cols text[];
+  v_idx integer;
 begin
   -- 1. Verify 5 default categories were seeded
   select count(*) into v_count from public.categories;
@@ -303,8 +312,253 @@ begin
     raise exception 'Admin could not delete user comment!';
   end if;
 
+  -- -------------------------------------------------------------------------
+  -- 9. Phase V2.1 security & integrity checks (003_v2_hero_multi_images_inquiries.sql)
+  -- -------------------------------------------------------------------------
+
+  -- Admin creates multi-image design atomically via RPC
+  select public.create_design_with_slides(
+    'V2 Multi Slide Design',
+    'Testing multi-image slides',
+    v_cat_id,
+    array['Relief', 'Classic'],
+    true,
+    '[
+      {"cloudinary_public_id":"cement-designs/v2-test-1","width":1200,"height":900},
+      {"cloudinary_public_id":"cement-designs/v2-test-2","width":900,"height":1200}
+    ]'::jsonb
+  ) into v_v2_img_id;
+
+  select public.create_design_with_slides(
+    'V2 Second Design',
+    'Testing hero distinctness',
+    v_cat_id,
+    array['Modern'],
+    false,
+    '[{"cloudinary_public_id":"cement-designs/v2-test-single","width":800,"height":800}]'::jsonb
+  ) into v_v2_img_2_id;
+
+  select array_agg(id order by sort_order asc)
+    into v_slide_ids
+  from public.design_images
+  where image_id = v_v2_img_id;
+
+  if array_length(v_slide_ids, 1) <> 2 then
+    raise exception 'Expected 2 slides for v2 design, got %', array_length(v_slide_ids, 1);
+  end if;
+
+  v_slide_1_id := v_slide_ids[1];
+  v_slide_2_id := v_slide_ids[2];
+
+  -- Reject duplicate non-null hero slot IDs
+  begin
+    update public.site_settings
+    set hero_image_1_id = v_v2_img_id,
+        hero_image_2_id = v_v2_img_id
+    where id = 1;
+    raise exception 'Duplicate hero slot IDs were allowed!';
+  exception when check_violation then
+    null;
+  end;
+
+  -- Valid hero assignment succeeds
+  update public.site_settings
+  set hero_image_1_id = v_v2_img_id,
+      hero_image_2_id = v_v2_img_2_id,
+      hero_image_3_id = null
+  where id = 1;
+
+  -- reorder_design_slides rejects partial & duplicate ID lists
+  begin
+    perform public.reorder_design_slides(v_v2_img_id, array[v_slide_1_id]);
+    raise exception 'Partial slide ID list was accepted by reorder_design_slides!';
+  exception when invalid_parameter_value then
+    null;
+  end;
+
+  begin
+    perform public.reorder_design_slides(v_v2_img_id, array[v_slide_1_id, v_slide_1_id]);
+    raise exception 'Duplicate slide ID list was accepted by reorder_design_slides!';
+  exception when invalid_parameter_value then
+    null;
+  end;
+
+  -- reorder_design_slides syncs images primary columns
+  perform public.reorder_design_slides(v_v2_img_id, array[v_slide_2_id, v_slide_1_id]);
+  select cloudinary_public_id into v_primary_pub from public.images where id = v_v2_img_id;
+  if v_primary_pub <> 'cement-designs/v2-test-2' then
+    raise exception 'reorder_design_slides failed to sync primary asset, got %', v_primary_pub;
+  end if;
+
+  -- Reject deleting last remaining slide on single-slide design
+  select id into v_slide_1_id from public.design_images where image_id = v_v2_img_2_id;
+  begin
+    perform public.delete_design_slide(v_slide_1_id);
+    raise exception 'Deleting final remaining slide was allowed!';
+  exception when invalid_parameter_value then
+    null;
+  end;
+
+  -- Delete primary slide on 2-slide design -> promotes remaining slide & returns deleted_public_id
+  select deleted_public_id, new_primary_public_id
+    into v_deleted_pub, v_primary_pub
+  from public.delete_design_slide(v_slide_2_id);
+
+  if v_deleted_pub <> 'cement-designs/v2-test-2' or v_primary_pub <> 'cement-designs/v2-test-1' then
+    raise exception 'Unexpected delete_design_slide result: deleted=%, new_primary=%', v_deleted_pub, v_primary_pub;
+  end if;
+
+  -- Verify 10-slide cap (add 9 more -> total 10 OK, 11th rejected)
+  for v_idx in 1..9 loop
+    insert into public.design_images (image_id, cloudinary_public_id, width, height, sort_order)
+    values (v_v2_img_2_id, 'cement-designs/v2-cap-' || v_idx::text, 800, 800, v_idx);
+  end loop;
+
+  begin
+    insert into public.design_images (image_id, cloudinary_public_id, width, height, sort_order)
+    values (v_v2_img_2_id, 'cement-designs/v2-cap-overflow', 800, 800, 9);
+    raise exception 'Inserting an 11th slide was allowed!';
+  exception when invalid_parameter_value then
+    null;
+  end;
+
+  -- Normal user A & B boundaries for V2 tables/columns/RPCs
+  perform set_config('request.jwt.claim.sub', v_user_a_id::text, true);
+  insert into public.inquiries (user_id, image_id) values (v_user_a_id, v_v2_img_id);
+
+  begin
+    insert into public.inquiries (user_id, image_id) values (v_user_b_id, v_v2_img_id);
+    raise exception 'User A inserted inquiry for User B!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  begin
+    insert into public.design_images (image_id, cloudinary_public_id, width, height, sort_order)
+    values (v_v2_img_id, 'cement-designs/user-hack', 100, 100, 5);
+    raise exception 'User A inserted design_images row!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  update public.images set is_featured = false where id = v_v2_img_id;
+  get diagnostics v_count = row_count;
+  if v_count <> 0 then
+    raise exception 'Normal user A updated images.is_featured!';
+  end if;
+
+  update public.site_settings set hero_image_3_id = v_v2_img_id where id = 1;
+  get diagnostics v_count = row_count;
+  if v_count <> 0 then
+    raise exception 'Normal user A updated site_settings hero slot!';
+  end if;
+
+  begin
+    perform public.create_design_with_slides(
+      'Hack', '', v_cat_id, '{}'::text[], false,
+      '[{"cloudinary_public_id":"cement-designs/hack-rpc","width":100,"height":100}]'::jsonb
+    );
+    raise exception 'User A called create_design_with_slides!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  begin
+    perform public.reorder_design_slides(v_v2_img_id, array[v_slide_1_id]);
+    raise exception 'User A called reorder_design_slides!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  begin
+    perform public.delete_design_slide(v_slide_1_id);
+    raise exception 'User A called delete_design_slide!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  begin
+    perform public.add_design_slides(
+      v_v2_img_id,
+      '[{"cloudinary_public_id":"cement-designs/hack-add","width":100,"height":100}]'::jsonb
+    );
+    raise exception 'User A called add_design_slides!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  -- User B cannot read User A's inquiry
+  perform set_config('request.jwt.claim.sub', v_user_b_id::text, true);
+  select count(*) into v_count from public.inquiries where user_id = v_user_a_id;
+  if v_count <> 0 then
+    raise exception 'User B read User A inquiry!';
+  end if;
+
+  -- Anon checks: can read design_images & call get_popular_image_ids(10), blocked from inquiries & admin RPCs
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claim.role', 'anon', true);
+  set local role anon;
+
+  select count(*) into v_count from public.design_images where image_id = v_v2_img_id;
+  if v_count <> 1 then
+    raise exception 'Anon could not read public design_images!';
+  end if;
+
+  select count(*) into v_count from public.get_popular_image_ids(10) where image_id = v_v2_img_id;
+  if v_count <> 1 then
+    raise exception 'get_popular_image_ids(10) did not return inquired design for anon!';
+  end if;
+
+  begin
+    perform * from public.inquiries limit 1;
+    raise exception 'Anon could read inquiries!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  begin
+    insert into public.design_images (image_id, cloudinary_public_id, width, height, sort_order)
+    values (v_v2_img_id, 'cement-designs/anon-hack', 100, 100, 5);
+    raise exception 'Anon inserted design_images!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  begin
+    perform public.create_design_with_slides(
+      'Anon Hack', '', v_cat_id, '{}'::text[], false,
+      '[{"cloudinary_public_id":"cement-designs/anon-rpc","width":100,"height":100}]'::jsonb
+    );
+    raise exception 'Anon called create_design_with_slides!';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  -- Deleting parent images row cascades design_images + inquiries and nulls hero_image_*_id
   reset role;
-  raise notice 'ALL PHASE 2 RLS & SECURITY CHECKS PASSED!';
+  perform set_config('request.jwt.claim.sub', v_admin_id::text, true);
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  set local role authenticated;
+
+  delete from public.images where id = v_v2_img_id;
+
+  select count(*) into v_count from public.design_images where image_id = v_v2_img_id;
+  if v_count <> 0 then
+    raise exception 'design_images did not cascade delete with parent images row!';
+  end if;
+
+  select hero_image_1_id into v_hero_slot from public.site_settings where id = 1;
+  if v_hero_slot is not null then
+    raise exception 'hero_image_1_id was not nulled on parent image delete!';
+  end if;
+
+  reset role;
+  select count(*) into v_count from public.inquiries where image_id = v_v2_img_id;
+  if v_count <> 0 then
+    raise exception 'inquiries did not cascade delete with parent images row!';
+  end if;
+
+  raise notice 'ALL PHASE 2 & V2.1 RLS & SECURITY CHECKS PASSED!';
 end $$;
 
 rollback;

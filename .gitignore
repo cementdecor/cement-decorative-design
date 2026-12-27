@@ -41,4 +41,5 @@ yarn-error.log*
 
 # QA & browser automation artifacts
 /.qa-screenshots/
+/qa-screenshots/
 /.playwright-cli/

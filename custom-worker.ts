@@ -78,11 +78,38 @@ export default {
 
       if (pathname === "/api/images" || pathname === "/api/images/") {
         const limitParam = url.searchParams.get("limit");
-        const parsedLimit = limitParam ? Number.parseInt(limitParam, 10) : 20;
+        let parsedLimit = 20;
+        if (limitParam !== null && limitParam.trim() !== "") {
+          const n = Number(limitParam);
+          if (!Number.isInteger(n) || n < 1) {
+            return jsonResponse(
+              { error: "Invalid limit parameter." },
+              400,
+              "no-store",
+              headOnly,
+            );
+          }
+          parsedLimit = n;
+        }
+        const offsetParam = url.searchParams.get("offset");
+        let parsedOffset: number | undefined;
+        if (offsetParam !== null && offsetParam.trim() !== "") {
+          const n = Number(offsetParam);
+          if (!Number.isInteger(n) || n < 0 || n > 10000) {
+            return jsonResponse(
+              { error: "Invalid offset parameter." },
+              400,
+              "no-store",
+              headOnly,
+            );
+          }
+          parsedOffset = n;
+        }
         const result = await queryPublicImagesPageRest(
           {
-            limit: Number.isNaN(parsedLimit) ? 20 : parsedLimit,
+            limit: parsedLimit,
             cursor: url.searchParams.get("cursor"),
+            offset: parsedOffset,
             categorySlug: url.searchParams.get("category"),
             q: url.searchParams.get("q"),
           },
@@ -106,6 +133,7 @@ export default {
           {
             items: result.items,
             nextCursor: result.nextCursor,
+            hasMore: result.hasMore,
           },
           200,
           cacheControl,
@@ -115,10 +143,34 @@ export default {
 
       const similarMatch = pathname.match(/^\/api\/images\/([^/]+)\/similar\/?$/);
       if (similarMatch) {
-        const designId = decodeURIComponent(similarMatch[1]);
+        let designId: string;
+        try {
+          designId = decodeURIComponent(similarMatch[1]);
+        } catch {
+          return jsonResponse(
+            { error: "Invalid design ID." },
+            400,
+            "no-store",
+            headOnly,
+          );
+        }
+        const limitParam = url.searchParams.get("limit");
+        let parsedLimit = 16;
+        if (limitParam !== null && limitParam.trim() !== "") {
+          const n = Number(limitParam);
+          if (!Number.isInteger(n) || n < 1) {
+            return jsonResponse(
+              { error: "Invalid limit parameter." },
+              400,
+              "no-store",
+              headOnly,
+            );
+          }
+          parsedLimit = Math.min(20, n);
+        }
         const result = await queryPublicSimilarDesignsRest(
           designId,
-          16,
+          parsedLimit,
           getRuntimeEnv(env),
         );
 
@@ -132,9 +184,9 @@ export default {
         }
 
         return jsonResponse(
-          { items: result.items },
+          { items: result.items, hasMore: result.hasMore },
           200,
-          "public, max-age=0, s-maxage=60, stale-while-revalidate=120",
+          "no-store",
           headOnly,
         );
       }

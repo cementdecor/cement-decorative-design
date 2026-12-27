@@ -21,6 +21,8 @@ interface RawFavoriteImage {
   category_id: string;
   tags: string[] | null;
   created_at: string;
+  is_featured?: boolean | null;
+  design_images?: Array<{ count?: number | null }> | null;
   category:
     | { name: string; slug: string }
     | { name: string; slug: string }[]
@@ -58,7 +60,7 @@ export function FavoritesGrid() {
         const { data: rows, error } = await supabase
           .from("favorites")
           .select(
-            "created_at, image:images!favorites_image_id_fkey(id, cloudinary_public_id, width, height, title, description, category_id, tags, created_at, category:categories!images_category_id_fkey(name, slug))",
+            "created_at, image:images!favorites_image_id_fkey(id, cloudinary_public_id, width, height, title, description, category_id, tags, created_at, is_featured, design_images(count), category:categories!images_category_id_fkey(name, slug))",
           )
           .eq("user_id", activeUserId)
           .order("created_at", { ascending: false })
@@ -66,15 +68,18 @@ export function FavoritesGrid() {
 
         if (cancelled) return;
         if (!error && rows) {
-          const mapped = rows
-            .map((row) =>
-              unwrapRelation(
-                row.image as RawFavoriteImage | RawFavoriteImage[] | null,
-              ),
-            )
+          const mapped = (rows as Array<{ image: RawFavoriteImage | RawFavoriteImage[] | null }>)
+            .map((row) => unwrapRelation(row.image))
             .filter((img): img is RawFavoriteImage => img !== null)
-            .map((img) => {
+            .map((img): FeedImageItem => {
               const category = unwrapRelation(img.category);
+              const rawCount = Array.isArray(img.design_images)
+                ? Number(img.design_images[0]?.count ?? 0)
+                : 0;
+              const slideCount =
+                Number.isFinite(rawCount) && rawCount > 0
+                  ? Math.min(10, Math.trunc(rawCount))
+                  : 1;
               return {
                 id: img.id,
                 cloudinaryPublicId: img.cloudinary_public_id,
@@ -88,6 +93,8 @@ export function FavoritesGrid() {
                 categorySlug: category?.slug ?? "",
                 tags: img.tags ?? [],
                 createdAt: img.created_at,
+                isFeatured: Boolean(img.is_featured),
+                slideCount,
               };
             });
           setItems(mapped);

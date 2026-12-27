@@ -133,3 +133,128 @@ export function buildPostgrestTokenOrClause(
 
   return `or(${clauses.join(",")})`;
 }
+
+export interface SearchSortableItem {
+  id: string;
+  title: string;
+  description: string;
+  categoryId: string;
+  categoryName: string;
+  categorySlug: string;
+  tags: readonly string[];
+  createdAt: string;
+}
+
+const SEARCH_OFFSET_PREFIX = "offset:";
+
+export function encodeSearchOffsetCursor(offset: number): string {
+  const safeOffset = Math.max(0, Math.trunc(offset));
+  return `${SEARCH_OFFSET_PREFIX}${safeOffset}`;
+}
+
+export function decodeSearchOffsetCursor(cursor: string | null | undefined): number | null {
+  if (!cursor) return null;
+  const trimmed = cursor.trim();
+  if (!trimmed.startsWith(SEARCH_OFFSET_PREFIX)) return null;
+  const raw = trimmed.slice(SEARCH_OFFSET_PREFIX.length);
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 10000) return null;
+  return parsed;
+}
+
+/**
+ * Pure relevance sort for search results (no taste/IDF).
+ * Weights:
+ * - Exact phrase in title (+10) / exact phrase tag (+10)
+ * - Exact tag token match (+8)
+ * - Title token match (startsWith +6, substring +4)
+ * - Category name/slug token match (+4)
+ * - Partial tag match (+3)
+ * - Description match (+2)
+ * Tie-break: createdAt DESC, id DESC.
+ */
+export function sortSearchResults<T extends SearchSortableItem>(
+  items: readonly T[],
+  parsedQuery: ParsedSearchQuery,
+  categories: readonly SearchableCategory[] = [],
+): T[] {
+  if (!parsedQuery.phrase && parsedQuery.tokens.length === 0) {
+    return [...items];
+  }
+
+  const categoryById = new Map<string, SearchableCategory>();
+  for (const cat of categories) {
+    categoryById.set(cat.id, cat);
+  }
+
+  const phrase = parsedQuery.phrase.toLowerCase();
+  const tokens = parsedQuery.tokens;
+
+  const scored = items.map((item) => {
+    let score = 0;
+    const titleLower = (item.title ?? "").toLowerCase();
+    const descLower = (item.description ?? "").toLowerCase();
+    const cat = categoryById.get(item.categoryId);
+    const catNameLower = (cat?.name ?? item.categoryName ?? "").toLowerCase();
+    const catSlugLower = (cat?.slug ?? item.categorySlug ?? "").toLowerCase();
+    const tagsLower = item.tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+    const titleWords = titleLower.split(/\s+/).filter(Boolean);
+
+    if (phrase) {
+      if (titleLower.includes(phrase)) {
+        score += 10;
+      }
+      if (tagsLower.includes(phrase)) {
+        score += 10;
+      }
+    }
+
+    for (const token of tokens) {
+      const hasExactTag = tagsLower.includes(token);
+      if (hasExactTag) {
+        score += 8;
+      } else if (tagsLower.some((t) => t.includes(token))) {
+        score += 3;
+      }
+
+      if (
+        titleLower.startsWith(token) ||
+        titleWords.some((word) => word.startsWith(token))
+      ) {
+        score += 6;
+      } else if (titleLower.includes(token)) {
+        score += 4;
+      }
+
+      if (catNameLower.includes(token) || catSlugLower.includes(token)) {
+        score += 4;
+      }
+
+      if (descLower.includes(token)) {
+        score += 2;
+      }
+    }
+
+    const createdMs = Date.parse(item.createdAt);
+    return {
+      item,
+      score,
+      createdMs: Number.isFinite(createdMs) ? createdMs : 0,
+    };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.createdMs !== a.createdMs) return b.createdMs - a.createdMs;
+    if (b.item.createdAt !== a.item.createdAt) {
+      return b.item.createdAt > a.item.createdAt ? 1 : -1;
+    }
+    if (b.item.id !== a.item.id) {
+      return b.item.id > a.item.id ? 1 : -1;
+    }
+    return 0;
+  });
+
+  return scored.map((entry) => entry.item);
+}

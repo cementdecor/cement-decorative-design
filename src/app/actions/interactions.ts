@@ -268,3 +268,42 @@ export async function submitFeedbackAction(input: {
 
   return { ok: true };
 }
+
+/**
+ * Records a WhatsApp inquiry for a signed-in user (1 row per user/design, spam-proof).
+ * Silently no-ops when unauthenticated, invalid UUID, or pre-003 migration so it never
+ * blocks opening WhatsApp.
+ */
+export async function recordInquiryAction(
+  imageId: string
+): Promise<{ ok: true; recorded: boolean } | { ok: false }> {
+  if (!isValidUuid(imageId)) {
+    return { ok: false };
+  }
+
+  try {
+    const guard = await requireSignedInUser();
+    if (!guard.ok) {
+      return { ok: true, recorded: false };
+    }
+
+    const cleanId = imageId.trim();
+    const { error } = await guard.supabase
+      .from("inquiries")
+      .upsert(
+        { user_id: guard.userId, image_id: cleanId },
+        { onConflict: "user_id,image_id", ignoreDuplicates: true }
+      );
+
+    if (error) {
+      if (error.code !== "42P01" && error.code !== "PGRST205") {
+        console.error("Failed to record inquiry:", error.message);
+      }
+      return { ok: false };
+    }
+
+    return { ok: true, recorded: true };
+  } catch {
+    return { ok: false };
+  }
+}

@@ -2,14 +2,17 @@
 
 import { revalidatePath, updateTag } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AdminDesignSlide } from "@/components/admin/types";
 import {
   MAX_CATEGORY_NAME_LENGTH,
   MAX_DESCRIPTION_LENGTH,
   MAX_IMAGE_DIMENSION,
+  MAX_SLIDES_PER_DESIGN,
   MAX_TITLE_LENGTH,
   isValidCategorySlug,
   isValidUuid,
   normalizeTags,
+  safeFeedThumbUrl,
 } from "@/lib/admin-helpers";
 import { isStudioCloudinaryPublicId } from "@/lib/cloudinary";
 import {
@@ -25,14 +28,19 @@ export type AdminActionResult<T = void> =
   | (T extends void ? { ok: true } : { ok: true } & T)
   | { ok: false; error: string };
 
-export interface CreateImageInput {
+export interface SlideUploadInput {
   cloudinaryPublicId: string;
   width: number;
   height: number;
+}
+
+export interface CreateImageInput {
+  slides: SlideUploadInput[];
   title: string;
   description: string;
   categoryId: string;
   tags: string;
+  isFeatured?: boolean;
 }
 
 export interface UpdateImageInput {
@@ -41,6 +49,7 @@ export interface UpdateImageInput {
   description: string;
   categoryId: string;
   tags: string;
+  isFeatured?: boolean;
 }
 
 export interface CreateCategoryInput {
@@ -58,6 +67,12 @@ export interface SaveBeforeAfterInput {
   beforeWidth: number;
   beforeHeight: number;
   afterImageId: string;
+}
+
+export interface SaveHeroShowcaseInput {
+  slot1Id: string | null;
+  slot2Id: string | null;
+  slot3Id: string | null;
 }
 
 async function requireAdminAction(): Promise<
@@ -102,27 +117,112 @@ function isValidDimension(value: unknown): value is number {
   );
 }
 
+function validateSlidesInput(
+  rawSlides: SlideUploadInput[] | undefined
+):
+  | {
+      ok: true;
+      slides: Array<{
+        cloudinary_public_id: string;
+        width: number;
+        height: number;
+      }>;
+    }
+  | { ok: false; error: string } {
+  if (!Array.isArray(rawSlides) || rawSlides.length < 1) {
+    return { ok: false, error: "Please add at least one design photo." };
+  }
+  if (rawSlides.length > MAX_SLIDES_PER_DESIGN) {
+    return {
+      ok: false,
+      error: `A design can have at most ${MAX_SLIDES_PER_DESIGN} photos.`,
+    };
+  }
+
+  const seen = new Set<string>();
+  const normalized: Array<{
+    cloudinary_public_id: string;
+    width: number;
+    height: number;
+  }> = [];
+
+  for (const slide of rawSlides) {
+    const publicId =
+      typeof slide?.cloudinaryPublicId === "string"
+        ? slide.cloudinaryPublicId.trim()
+        : "";
+    if (!isStudioCloudinaryPublicId(publicId)) {
+      return {
+        ok: false,
+        error: "Invalid Cloudinary public_id (must reside in cement-designs/).",
+      };
+    }
+    if (seen.has(publicId)) {
+      return {
+        ok: false,
+        error: "Duplicate photo detected in slide list.",
+      };
+    }
+    seen.add(publicId);
+
+    const width = Math.round(Number(slide.width));
+    const height = Math.round(Number(slide.height));
+    if (!isValidDimension(width) || !isValidDimension(height)) {
+      return {
+        ok: false,
+        error: "Image dimensions must be valid positive integers.",
+      };
+    }
+
+    normalized.push({
+      cloudinary_public_id: publicId,
+      width,
+      height,
+    });
+  }
+
+  return { ok: true, slides: normalized };
+}
+
+async function isAssetReferencedAnywhere(
+  supabase: SupabaseClient<Database>,
+  publicId: string
+): Promise<boolean> {
+  const [imagesRes, slidesRes] = await Promise.all([
+    supabase
+      .from("images")
+      .select("id", { count: "exact", head: true })
+      .eq("cloudinary_public_id", publicId),
+    supabase
+      .from("design_images")
+      .select("id", { count: "exact", head: true })
+      .eq("cloudinary_public_id", publicId),
+  ]);
+
+  if (imagesRes.error) {
+    return true;
+  }
+  if ((imagesRes.count ?? 0) > 0) return true;
+  if (slidesRes.error) {
+    const code = slidesRes.error.code ?? "";
+    if (code !== "42P01" && code !== "PGRST205") {
+      return true;
+    }
+  } else if ((slidesRes.count ?? 0) > 0) {
+    return true;
+  }
+  return false;
+}
+
 export async function createImageAction(
   input: CreateImageInput
 ): Promise<AdminActionResult<{ id: string }>> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
-  const publicId =
-    typeof input.cloudinaryPublicId === "string"
-      ? input.cloudinaryPublicId.trim()
-      : "";
-  if (!isStudioCloudinaryPublicId(publicId)) {
-    return {
-      ok: false,
-      error: "Invalid Cloudinary public_id (must reside in cement-designs/).",
-    };
-  }
-
-  const width = Math.round(Number(input.width));
-  const height = Math.round(Number(input.height));
-  if (!isValidDimension(width) || !isValidDimension(height)) {
-    return { ok: false, error: "Image dimensions must be valid positive integers." };
+  const validatedSlides = validateSlidesInput(input.slides);
+  if (!validatedSlides.ok) {
+    return { ok: false, error: validatedSlides.error };
   }
 
   const title = typeof input.title === "string" ? input.title.trim() : "";
@@ -157,33 +257,32 @@ export async function createImageAction(
   }
 
   const tags = normalizeTags(typeof input.tags === "string" ? input.tags : "");
+  const isFeatured = Boolean(input.isFeatured);
 
-  const { data: inserted, error: insertError } = await guard.supabase
-    .from("images")
-    .insert({
-      cloudinary_public_id: publicId,
-      width,
-      height,
-      title,
-      description,
-      category_id: input.categoryId,
-      tags,
-    })
-    .select("id")
-    .single();
+  const { data: createdId, error: rpcError } = await guard.supabase.rpc(
+    "create_design_with_slides",
+    {
+      p_title: title,
+      p_description: description,
+      p_category_id: input.categoryId,
+      p_tags: tags,
+      p_is_featured: isFeatured,
+      p_slides: validatedSlides.slides,
+    }
+  );
 
-  if (insertError || !inserted) {
-    if (insertError?.code === "23505") {
-      return { ok: false, error: "This image asset is already registered." };
+  if (rpcError || !createdId) {
+    if (rpcError?.code === "23505") {
+      return { ok: false, error: "One of these image assets is already registered." };
     }
     return {
       ok: false,
-      error: insertError?.message || "Could not save design to database.",
+      error: rpcError?.message || "Could not save design to database.",
     };
   }
 
   revalidateCatalogPaths();
-  return { ok: true, id: inserted.id };
+  return { ok: true, id: createdId };
 }
 
 export async function updateImageAction(
@@ -240,6 +339,8 @@ export async function updateImageAction(
   }
 
   const tags = normalizeTags(typeof input.tags === "string" ? input.tags : "");
+  const isFeatured =
+    typeof input.isFeatured === "boolean" ? input.isFeatured : undefined;
 
   const { error: updateError } = await guard.supabase
     .from("images")
@@ -248,6 +349,7 @@ export async function updateImageAction(
       description,
       category_id: input.categoryId,
       tags,
+      ...(isFeatured !== undefined ? { is_featured: isFeatured } : {}),
     })
     .eq("id", input.id);
 
@@ -271,6 +373,192 @@ export async function updateImageAction(
   return { ok: true };
 }
 
+export async function getDesignSlidesAction(
+  imageId: string
+): Promise<AdminActionResult<{ slides: AdminDesignSlide[] }>> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  if (!isValidUuid(imageId)) {
+    return { ok: false, error: "Invalid design ID." };
+  }
+
+  const { data, error } = await guard.supabase
+    .from("design_images")
+    .select("id, cloudinary_public_id, width, height, sort_order")
+    .eq("image_id", imageId)
+    .order("sort_order", { ascending: true });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || "Could not load design photos.",
+    };
+  }
+
+  const slides: AdminDesignSlide[] = (data ?? []).map((row) => ({
+    id: row.id,
+    cloudinaryPublicId: row.cloudinary_public_id,
+    width: row.width,
+    height: row.height,
+    sortOrder: row.sort_order,
+    thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+  }));
+
+  return { ok: true, slides };
+}
+
+export async function addDesignSlidesAction(
+  imageId: string,
+  slides: SlideUploadInput[]
+): Promise<AdminActionResult<{ slides: AdminDesignSlide[] }>> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  if (!isValidUuid(imageId)) {
+    return { ok: false, error: "Invalid design ID." };
+  }
+
+  const validated = validateSlidesInput(slides);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const { data, error } = await guard.supabase.rpc("add_design_slides", {
+    p_image_id: imageId,
+    p_slides: validated.slides,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || "Could not add photos to design.",
+    };
+  }
+
+  revalidateCatalogPaths();
+
+  const added: AdminDesignSlide[] = (data ?? []).map((row) => ({
+    id: row.id,
+    cloudinaryPublicId: row.cloudinary_public_id,
+    width: row.width,
+    height: row.height,
+    sortOrder: row.sort_order,
+    thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+  }));
+
+  return { ok: true, slides: added };
+}
+
+export async function reorderDesignSlidesAction(
+  imageId: string,
+  orderedSlideIds: string[]
+): Promise<AdminActionResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  if (!isValidUuid(imageId)) {
+    return { ok: false, error: "Invalid design ID." };
+  }
+
+  if (
+    !Array.isArray(orderedSlideIds) ||
+    orderedSlideIds.length === 0 ||
+    orderedSlideIds.length > MAX_SLIDES_PER_DESIGN
+  ) {
+    return { ok: false, error: "Invalid slide ordering list." };
+  }
+
+  const cleanedIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of orderedSlideIds) {
+    if (!isValidUuid(id)) {
+      return { ok: false, error: "Invalid slide ID in ordering list." };
+    }
+    const lower = id.trim().toLowerCase();
+    if (seen.has(lower)) {
+      return { ok: false, error: "Duplicate slide ID in ordering list." };
+    }
+    seen.add(lower);
+    cleanedIds.push(id.trim());
+  }
+
+  const { error } = await guard.supabase.rpc("reorder_design_slides", {
+    p_image_id: imageId,
+    p_ordered_slide_ids: cleanedIds,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || "Could not reorder design photos.",
+    };
+  }
+
+  revalidateCatalogPaths();
+  return { ok: true };
+}
+
+export async function deleteDesignSlideAction(
+  slideId: string
+): Promise<
+  AdminActionResult<{
+    deletedPublicId: string;
+    newPrimaryPublicId: string;
+    newPrimaryWidth: number;
+    newPrimaryHeight: number;
+    warning?: string;
+  }>
+> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  if (!isValidUuid(slideId)) {
+    return { ok: false, error: "Invalid slide ID." };
+  }
+
+  const { data, error } = await guard.supabase.rpc("delete_design_slide", {
+    p_slide_id: slideId,
+  });
+
+  if (error || !data?.[0]) {
+    return {
+      ok: false,
+      error: error?.message || "Could not delete design photo.",
+    };
+  }
+
+  const outcome = data[0];
+  revalidateCatalogPaths();
+
+  let warning: string | undefined;
+  if (isStudioCloudinaryPublicId(outcome.deleted_public_id)) {
+    try {
+      await deleteCloudinaryImage(outcome.deleted_public_id);
+    } catch (err) {
+      const detail =
+        err instanceof Error
+          ? err.message
+          : "Could not delete photo from Cloudinary.";
+      console.error("Cloudinary cleanup failed after slide delete:", {
+        slideId,
+        publicId: outcome.deleted_public_id,
+        error: detail,
+      });
+      warning = `Photo removed from design, but Cloudinary cleanup failed: ${detail}`;
+    }
+  }
+
+  return {
+    ok: true,
+    deletedPublicId: outcome.deleted_public_id,
+    newPrimaryPublicId: outcome.new_primary_public_id,
+    newPrimaryWidth: outcome.new_primary_width,
+    newPrimaryHeight: outcome.new_primary_height,
+    ...(warning ? { warning } : {}),
+  };
+}
+
 export async function deleteImageAction(
   imageId: string
 ): Promise<AdminActionResult<{ warning?: string }>> {
@@ -281,14 +569,42 @@ export async function deleteImageAction(
     return { ok: false, error: "Invalid design ID." };
   }
 
-  // 1. Delete the DB row first so a failed DB write never leaves a broken card pointing
-  //    to a deleted Cloudinary asset. Postgres ON DELETE SET NULL clears categories.cover_image_id
-  //    and before_after.after_image_id, and ON DELETE CASCADE removes favorites and comments.
+  // 1. Collect all Cloudinary public IDs (primary + all slides) BEFORE DB delete.
+  const [{ data: existingSlides }, { data: existingImage }] = await Promise.all([
+    guard.supabase
+      .from("design_images")
+      .select("cloudinary_public_id")
+      .eq("image_id", imageId),
+    guard.supabase
+      .from("images")
+      .select("id, cloudinary_public_id")
+      .eq("id", imageId)
+      .maybeSingle(),
+  ]);
+
+  if (!existingImage) {
+    return { ok: false, error: "Design not found." };
+  }
+
+  const publicIdsToDelete = new Set<string>();
+  if (isStudioCloudinaryPublicId(existingImage.cloudinary_public_id)) {
+    publicIdsToDelete.add(existingImage.cloudinary_public_id.trim());
+  }
+  for (const slide of existingSlides ?? []) {
+    if (isStudioCloudinaryPublicId(slide.cloudinary_public_id)) {
+      publicIdsToDelete.add(slide.cloudinary_public_id.trim());
+    }
+  }
+
+  // 2. Delete the DB row first so failed DB writes never leave broken cards.
+  //    ON DELETE CASCADE clears design_images, favorites, comments, inquiries;
+  //    ON DELETE SET NULL clears categories.cover_image_id, before_after.after_image_id,
+  //    and site_settings.hero_image_1/2/3_id.
   const { data: deleted, error: deleteError } = await guard.supabase
     .from("images")
     .delete()
     .eq("id", imageId)
-    .select("id, cloudinary_public_id")
+    .select("id")
     .maybeSingle();
 
   if (deleteError) {
@@ -304,10 +620,11 @@ export async function deleteImageAction(
 
   revalidateCatalogPaths();
 
-  // 2. Clean up the Cloudinary asset after the DB record is safely gone.
-  if (isStudioCloudinaryPublicId(deleted.cloudinary_public_id)) {
+  // 3. Clean up every collected Cloudinary asset after DB delete succeeds.
+  const failedAssets: string[] = [];
+  for (const publicId of publicIdsToDelete) {
     try {
-      await deleteCloudinaryImage(deleted.cloudinary_public_id);
+      await deleteCloudinaryImage(publicId);
     } catch (error) {
       const detail =
         error instanceof CloudinaryConfigError || error instanceof Error
@@ -315,16 +632,91 @@ export async function deleteImageAction(
           : "Could not delete image from Cloudinary.";
       console.error("Cloudinary cleanup failed after DB delete:", {
         imageId,
-        publicId: deleted.cloudinary_public_id,
+        publicId,
         error: detail,
       });
+      failedAssets.push(`${publicId} (${detail})`);
+    }
+  }
+
+  if (failedAssets.length > 0) {
+    return {
+      ok: true,
+      warning: `Design removed from gallery, but Cloudinary cleanup failed for ${failedAssets.length} asset(s): ${failedAssets.join(", ")}`,
+    };
+  }
+
+  return { ok: true };
+}
+
+export async function saveHeroShowcaseAction(
+  input: SaveHeroShowcaseInput
+): Promise<AdminActionResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const normalizeSlot = (value: string | null | undefined): string | null | "invalid" => {
+    if (value === null || value === undefined || value === "") return null;
+    if (!isValidUuid(value)) return "invalid";
+    return value.trim();
+  };
+
+  const slot1 = normalizeSlot(input.slot1Id);
+  const slot2 = normalizeSlot(input.slot2Id);
+  const slot3 = normalizeSlot(input.slot3Id);
+
+  if (slot1 === "invalid" || slot2 === "invalid" || slot3 === "invalid") {
+    return { ok: false, error: "Invalid design ID selected for Hero Showcase." };
+  }
+
+  const nonNullIds = [slot1, slot2, slot3].filter((id): id is string => id !== null);
+  const uniqueIds = new Set(nonNullIds.map((id) => id.toLowerCase()));
+  if (uniqueIds.size !== nonNullIds.length) {
+    return {
+      ok: false,
+      error: "Each Hero Showcase slot must use a different design.",
+    };
+  }
+
+  if (nonNullIds.length > 0) {
+    const { data: found, error: lookupError } = await guard.supabase
+      .from("images")
+      .select("id")
+      .in("id", nonNullIds);
+
+    if (lookupError) {
+      return { ok: false, error: "Could not verify selected hero designs." };
+    }
+
+    if ((found?.length ?? 0) !== nonNullIds.length) {
       return {
-        ok: true,
-        warning: `Design removed from gallery, but Cloudinary cleanup failed: ${detail}`,
+        ok: false,
+        error: "One or more selected hero designs no longer exist.",
       };
     }
   }
 
+  const { error: upsertError } = await guard.supabase
+    .from("site_settings")
+    .upsert(
+      {
+        id: 1,
+        hero_image_1_id: slot1,
+        hero_image_2_id: slot2,
+        hero_image_3_id: slot3,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "id" }
+    );
+
+  if (upsertError) {
+    return {
+      ok: false,
+      error: upsertError.message || "Could not save Hero Showcase.",
+    };
+  }
+
+  revalidateCatalogPaths();
   return { ok: true };
 }
 
@@ -559,19 +951,18 @@ export async function saveBeforeAfterAction(
     };
   }
 
-  // Delete replaced standalone Before asset from Cloudinary if no gallery image uses it.
+  // Delete replaced standalone Before asset from Cloudinary if neither images nor design_images uses it.
   const previousPublicId = prevBa?.before_public_id?.trim() ?? null;
   if (
     previousPublicId &&
     previousPublicId !== beforePublicId &&
     isStudioCloudinaryPublicId(previousPublicId)
   ) {
-    const { count } = await guard.supabase
-      .from("images")
-      .select("id", { count: "exact", head: true })
-      .eq("cloudinary_public_id", previousPublicId);
-
-    if ((count ?? 0) === 0) {
+    const stillUsed = await isAssetReferencedAnywhere(
+      guard.supabase,
+      previousPublicId
+    );
+    if (!stillUsed) {
       await deleteCloudinaryImage(previousPublicId).catch((err) => {
         console.warn("Could not clean up previous Before image:", err);
       });
@@ -596,7 +987,6 @@ export async function clearBeforeAfterAction(): Promise<
 
   const oldPublicId = current?.before_public_id?.trim() ?? null;
 
-  // Clear the DB row first so a failed write never leaves a broken Before image.
   const { error: updateError } = await guard.supabase
     .from("before_after")
     .upsert(
@@ -621,12 +1011,12 @@ export async function clearBeforeAfterAction(): Promise<
   revalidateCatalogPaths();
 
   if (oldPublicId && isStudioCloudinaryPublicId(oldPublicId)) {
-    const { count } = await guard.supabase
-      .from("images")
-      .select("id", { count: "exact", head: true })
-      .eq("cloudinary_public_id", oldPublicId);
+    const stillUsed = await isAssetReferencedAnywhere(
+      guard.supabase,
+      oldPublicId
+    );
 
-    if ((count ?? 0) === 0) {
+    if (!stillUsed) {
       try {
         await deleteCloudinaryImage(oldPublicId);
       } catch (error) {

@@ -1,7 +1,7 @@
 "use client";
 
 import { isStudioCloudinaryPublicId } from "./cloudinary";
-import { compressImage } from "./compressImage";
+import { compressImage, type CompressImageOptions } from "./compressImage";
 
 export type UploadStage = "compressing" | "signing" | "uploading";
 
@@ -10,6 +10,7 @@ export interface CloudinaryUploadOutcome {
   width: number;
   height: number;
   bytes: number;
+  mimeType: string;
 }
 
 interface SignResponseBody {
@@ -30,15 +31,16 @@ interface CloudinaryUploadJson {
 }
 
 /**
- * Compresses a browser File to <=2000px WebP, requests an admin-signed upload token,
- * and uploads directly to Cloudinary under `cement-designs/`.
+ * Compresses a browser File (default <=2560px WebP q=0.90, Safari JPEG fallback),
+ * requests an admin-signed upload token, and uploads directly to Cloudinary under `cement-designs/`.
  */
 export async function uploadImageToCloudinary(
   file: File,
-  onStage?: (stage: UploadStage) => void
+  onStage?: (stage: UploadStage) => void,
+  compressOptions?: CompressImageOptions
 ): Promise<CloudinaryUploadOutcome> {
   onStage?.("compressing");
-  const compressed = await compressImage(file);
+  const compressed = await compressImage(file, compressOptions);
 
   onStage?.("signing");
   const signRes = await fetch("/api/admin/cloudinary-sign", {
@@ -112,6 +114,7 @@ export async function uploadImageToCloudinary(
     width,
     height,
     bytes: compressed.file.size,
+    mimeType: compressed.file.type || "image/webp",
   };
 }
 

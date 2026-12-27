@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { MouseEvent } from "react";
-import { Heart } from "lucide-react";
+import { Heart, Layers } from "lucide-react";
 import { useViewer } from "@/components/ViewerProvider";
 import type { FeedImageItem } from "@/lib/feed";
 
@@ -79,6 +79,16 @@ export function DesignCard({
             </div>
           )}
         </Link>
+
+        {item.slideCount > 1 && (
+          <span
+            aria-label={`${item.slideCount} photos`}
+            className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs"
+          >
+            <Layers className="size-3" />
+            <span>{item.slideCount}</span>
+          </span>
+        )}
 
         <button
           type="button"
