@@ -1,5 +1,4 @@
 import type { MetadataRoute } from "next";
-import { safeOgImageUrl } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
 import { getCategories, getSitemapDesigns } from "@/lib/feed";
 
@@ -41,15 +40,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  const categoryEntries: MetadataRoute.Sitemap = categories.map((cat) => {
-    const coverOgUrl = safeOgImageUrl(cat.coverPublicId);
-    return {
-      url: `${baseUrl}/category/${cat.slug}`,
-      changeFrequency: "weekly",
-      priority: 0.8,
-      ...(coverOgUrl ? { images: [coverOgUrl] } : {}),
-    };
-  });
+  const categoryEntries: MetadataRoute.Sitemap = categories.map((cat) => ({
+    url: `${baseUrl}/category/${cat.slug}`,
+    changeFrequency: "weekly",
+    priority: 0.8,
+  }));
 
   const designEntries: MetadataRoute.Sitemap = designs.map((design) => {
     const hasValidDate = !Number.isNaN(Date.parse(design.createdAt));

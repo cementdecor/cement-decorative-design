@@ -1,17 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { FolderPlus, Image as ImageIcon, Trash2 } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
+import { FolderPlus, Trash2 } from "lucide-react";
 import {
   createCategoryAction,
   deleteCategoryAction,
-  setCategoryCoverAction,
 } from "@/app/admin/actions";
 import {
   MAX_CATEGORY_NAME_LENGTH,
   MAX_CATEGORY_SLUG_LENGTH,
   isValidCategorySlug,
-  safeFeedThumbUrl,
   slugifyCategoryName,
 } from "@/lib/admin-helpers";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -36,56 +34,16 @@ export function CategoriesPanel({
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
-  const [coverCatId, setCoverCatId] = useState(categories[0]?.id ?? "");
-  const [coverImageId, setCoverImageId] = useState(
-    categories[0]?.coverImageId ?? ""
-  );
-  const [savingCover, setSavingCover] = useState(false);
-  const [coverError, setCoverError] = useState<string | null>(null);
-
   const [deleteTarget, setDeleteTarget] = useState<AdminCategory | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const imagesByCategory = useMemo(() => {
-    const map = new Map<string, AdminImage[]>();
+  const imageCountsByCategory = useMemo(() => {
+    const map = new Map<string, number>();
     for (const img of images) {
-      const list = map.get(img.categoryId) ?? [];
-      list.push(img);
-      map.set(img.categoryId, list);
+      map.set(img.categoryId, (map.get(img.categoryId) ?? 0) + 1);
     }
     return map;
   }, [images]);
-
-  const imageById = useMemo(
-    () => new Map(images.map((img) => [img.id, img])),
-    [images]
-  );
-
-  useEffect(() => {
-    if (!categories.length) {
-      setCoverCatId("");
-      setCoverImageId("");
-      return;
-    }
-
-    const activeCategory =
-      categories.find((c) => c.id === coverCatId) ?? categories[0];
-    if (activeCategory.id !== coverCatId) {
-      setCoverCatId(activeCategory.id);
-    }
-    setCoverImageId(activeCategory.coverImageId ?? "");
-  }, [categories, coverCatId]);
-
-  const selectedCategoryImages = useMemo(
-    () => (coverCatId ? imagesByCategory.get(coverCatId) ?? [] : []),
-    [coverCatId, imagesByCategory]
-  );
-
-  const selectedCoverPreview = useMemo(() => {
-    if (!coverImageId) return null;
-    const img = imageById.get(coverImageId);
-    return img ? safeFeedThumbUrl(img.cloudinaryPublicId) : null;
-  }, [coverImageId, imageById]);
 
   function handleNameChange(nextName: string) {
     setName(nextName);
@@ -145,42 +103,6 @@ export function CategoriesPanel({
     }
   }
 
-  async function handleSaveCover(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setCoverError(null);
-
-    if (!coverCatId) {
-      setCoverError("Choose a category.");
-      return;
-    }
-
-    setSavingCover(true);
-    try {
-      const result = await setCategoryCoverAction({
-        categoryId: coverCatId,
-        imageId: coverImageId || null,
-      });
-
-      if (!result.ok) {
-        setCoverError(result.error);
-        onError(result.error);
-        return;
-      }
-
-      const catName =
-        categories.find((c) => c.id === coverCatId)?.name ?? "Category";
-      onSuccess(
-        coverImageId
-          ? `Updated cover image for "${catName}".`
-          : `Cleared cover image for "${catName}".`
-      );
-    } catch {
-      setCoverError("Could not update category cover.");
-    } finally {
-      setSavingCover(false);
-    }
-  }
-
   async function handleConfirmDeleteCategory() {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -203,206 +125,87 @@ export function CategoriesPanel({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Add Category */}
-        <section
-          aria-labelledby="add-category-heading"
-          className="rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
+    <div className="grid items-start gap-6 lg:grid-cols-[380px_1fr]">
+      {/* Add Category */}
+      <section
+        aria-labelledby="add-category-heading"
+        className="rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
+      >
+        <h2
+          id="add-category-heading"
+          className="font-display text-xl font-semibold text-foreground"
         >
-          <h2
-            id="add-category-heading"
-            className="font-display text-xl font-semibold text-foreground"
-          >
-            Add category
-          </h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Create a new design section. Categories can only be deleted when empty.
-          </p>
+          Add category
+        </h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Create a new design section. Categories can only be deleted when empty.
+        </p>
 
-          <form onSubmit={handleCreateCategory} className="mt-5 space-y-4">
-            <div>
-              <label
-                htmlFor="admin-cat-name"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
-              >
-                Category name
-              </label>
-              <input
-                id="admin-cat-name"
-                type="text"
-                required
-                maxLength={MAX_CATEGORY_NAME_LENGTH}
-                value={name}
-                disabled={adding}
-                onChange={(e) => handleNameChange(e.target.value)}
-                placeholder="e.g. Outdoor Features"
-                className="h-10 w-full rounded-xl border border-input bg-background px-3.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-cat-slug"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
-              >
-                URL slug
-              </label>
-              <input
-                id="admin-cat-slug"
-                type="text"
-                required
-                maxLength={MAX_CATEGORY_SLUG_LENGTH}
-                value={slug}
-                disabled={adding}
-                onChange={(e) => handleSlugChange(e.target.value)}
-                placeholder="e.g. outdoor-features"
-                className="h-10 w-full rounded-xl border border-input bg-background px-3.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
-              />
-              {slug && (
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
-                  Route: <code>/category/{slug}</code>
-                </p>
-              )}
-            </div>
-
-            {addError && (
-              <p
-                role="alert"
-                className="rounded-xl border border-destructive/25 bg-destructive/10 px-3.5 py-2 text-xs font-medium text-destructive"
-              >
-                {addError}
-              </p>
-            )}
-
-            <button
-              type="submit"
+        <form onSubmit={handleCreateCategory} className="mt-5 space-y-4">
+          <div>
+            <label
+              htmlFor="admin-cat-name"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
+            >
+              Category name
+            </label>
+            <input
+              id="admin-cat-name"
+              type="text"
+              required
+              maxLength={MAX_CATEGORY_NAME_LENGTH}
+              value={name}
               disabled={adding}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:opacity-60"
+              onChange={(e) => handleNameChange(e.target.value)}
+              placeholder="e.g. Outdoor Features"
+              className="h-10 w-full rounded-xl border border-input bg-background px-3.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-cat-slug"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
             >
-              <FolderPlus className="size-4" />
-              <span>{adding ? "Adding…" : "Add category"}</span>
-            </button>
-          </form>
-        </section>
-
-        {/* Set Category Cover */}
-        <section
-          aria-labelledby="category-cover-heading"
-          className="rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6"
-        >
-          <h2
-            id="category-cover-heading"
-            className="font-display text-xl font-semibold text-foreground"
-          >
-            Category cover image
-          </h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Choose a cover from designs belonging to that same category.
-          </p>
-
-          <form onSubmit={handleSaveCover} className="mt-5 space-y-4">
-            <div>
-              <label
-                htmlFor="admin-cover-cat"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
-              >
-                Category
-              </label>
-              <select
-                id="admin-cover-cat"
-                value={coverCatId}
-                disabled={savingCover || categories.length === 0}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setCoverCatId(nextId);
-                  const nextCat = categories.find((c) => c.id === nextId);
-                  setCoverImageId(nextCat?.coverImageId ?? "");
-                  setCoverError(null);
-                }}
-                className="h-10 w-full rounded-xl border border-input bg-background px-3.5 text-sm text-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
-              >
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name} ({imagesByCategory.get(cat.id)?.length ?? 0})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-cover-img"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground"
-              >
-                Cover image
-              </label>
-              <select
-                id="admin-cover-img"
-                value={coverImageId}
-                disabled={savingCover || categories.length === 0}
-                onChange={(e) => setCoverImageId(e.target.value)}
-                className="h-10 w-full rounded-xl border border-input bg-background px-3.5 text-sm text-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
-              >
-                <option value="">None (use fallback surface)</option>
-                {selectedCategoryImages.map((img) => (
-                  <option key={img.id} value={img.id}>
-                    {img.title || img.cloudinaryPublicId}
-                  </option>
-                ))}
-              </select>
-              {selectedCategoryImages.length === 0 && (
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
-                  Upload at least one design in this category to assign a cover.
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3 rounded-xl border border-border bg-background p-3">
-              {selectedCoverPreview ? (
-                <img
-                  src={selectedCoverPreview}
-                  alt="Selected category cover"
-                  width={64}
-                  height={64}
-                  className="size-16 shrink-0 rounded-lg object-cover bg-muted"
-                />
-              ) : (
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-muted/40 text-muted-foreground">
-                  <ImageIcon className="size-5" />
-                </div>
-              )}
-              <div className="min-w-0 text-xs">
-                <p className="font-medium text-foreground">
-                  {coverImageId
-                    ? imageById.get(coverImageId)?.title || "Selected cover"
-                    : "No cover selected"}
-                </p>
-                <p className="mt-0.5 text-muted-foreground">
-                  Shown on the home page category carousel.
-                </p>
-              </div>
-            </div>
-
-            {coverError && (
-              <p
-                role="alert"
-                className="rounded-xl border border-destructive/25 bg-destructive/10 px-3.5 py-2 text-xs font-medium text-destructive"
-              >
-                {coverError}
+              URL slug
+            </label>
+            <input
+              id="admin-cat-slug"
+              type="text"
+              required
+              maxLength={MAX_CATEGORY_SLUG_LENGTH}
+              value={slug}
+              disabled={adding}
+              onChange={(e) => handleSlugChange(e.target.value)}
+              placeholder="e.g. outdoor-features"
+              className="h-10 w-full rounded-xl border border-input bg-background px-3.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+            {slug && (
+              <p className="mt-1.5 text-[11px] text-muted-foreground">
+                Route: <code>/category/{slug}</code>
               </p>
             )}
+          </div>
 
-            <button
-              type="submit"
-              disabled={savingCover || categories.length === 0}
-              className="inline-flex h-10 w-full items-center justify-center rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:opacity-60"
+          {addError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-destructive/25 bg-destructive/10 px-3.5 py-2 text-xs font-medium text-destructive"
             >
-              {savingCover ? "Saving…" : "Set category cover"}
-            </button>
-          </form>
-        </section>
-      </div>
+              {addError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={adding}
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:opacity-60"
+          >
+            <FolderPlus className="size-4" />
+            <span>{adding ? "Adding…" : "Add category"}</span>
+          </button>
+        </form>
+      </section>
 
       {/* Category Directory */}
       <section
@@ -421,42 +224,21 @@ export function CategoriesPanel({
 
         <div className="mt-4 divide-y divide-border rounded-xl border border-border bg-background">
           {categories.map((cat) => {
-            const count = imagesByCategory.get(cat.id)?.length ?? 0;
-            const coverImg = cat.coverImageId
-              ? imageById.get(cat.coverImageId)
-              : null;
-            const coverUrl = safeFeedThumbUrl(coverImg?.cloudinaryPublicId);
+            const count = imageCountsByCategory.get(cat.id) ?? 0;
 
             return (
               <div
                 key={cat.id}
                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  {coverUrl ? (
-                    <img
-                      src={coverUrl}
-                      alt={`${cat.name} cover`}
-                      width={44}
-                      height={44}
-                      loading="lazy"
-                      decoding="async"
-                      className="size-11 shrink-0 rounded-lg border border-border object-cover bg-muted"
-                    />
-                  ) : (
-                    <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-muted/40 text-muted-foreground">
-                      <ImageIcon className="size-4" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-foreground">
-                      {cat.name}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      <code>/category/{cat.slug}</code> · {count} design
-                      {count === 1 ? "" : "s"}
-                    </p>
-                  </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-foreground">
+                    {cat.name}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    <code>/category/{cat.slug}</code> · {count} design
+                    {count === 1 ? "" : "s"}
+                  </p>
                 </div>
 
                 <div className="flex items-center gap-2">

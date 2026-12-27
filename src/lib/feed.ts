@@ -49,9 +49,6 @@ export interface FeedCategory {
   name: string;
   slug: string;
   sortOrder: number;
-  coverImageId: string | null;
-  coverPublicId: string | null;
-  coverThumbUrl: string | null;
 }
 
 export interface DesignSlide {
@@ -218,9 +215,6 @@ function fallbackCategories(): FeedCategory[] {
     name: cat.name,
     slug: cat.slug,
     sortOrder: idx + 1,
-    coverImageId: null,
-    coverPublicId: null,
-    coverThumbUrl: null,
   }));
 }
 
@@ -349,9 +343,7 @@ const fetchCachedCategories = unstable_cache(
 
     const { data, error } = await supabase
       .from("categories")
-      .select(
-        "id, name, slug, sort_order, cover_image_id, cover:images!categories_cover_image_id_fkey(id, cloudinary_public_id)"
-      )
+      .select("id, name, slug, sort_order")
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true });
 
@@ -359,19 +351,12 @@ const fetchCachedCategories = unstable_cache(
       throw new Error(error.message);
     }
 
-    return (data ?? []).map((row) => {
-      const cover = unwrapRelation(row.cover);
-      const coverPublicId = cover?.cloudinary_public_id ?? null;
-      return {
-        id: row.id,
-        name: row.name,
-        slug: row.slug,
-        sortOrder: row.sort_order,
-        coverImageId: row.cover_image_id,
-        coverPublicId,
-        coverThumbUrl: safeFeedThumbUrl(coverPublicId),
-      };
-    });
+    return (data ?? []).map((row) => ({
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      sortOrder: row.sort_order,
+    }));
   },
   ["feed-categories"],
   { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }

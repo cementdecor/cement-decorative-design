@@ -627,9 +627,18 @@ export function DesignDetailContent({
     <div className={mode === "modal" ? undefined : "space-y-12"}>
       {/* Single Sticky Modal Top Bar */}
       {mode === "modal" && (
-        <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-card/95 px-4 py-2.5 backdrop-blur-md sm:px-6 lg:py-3">
-          {categoryBadge}
-          {modalUtilityControls}
+        <div
+          data-modal-dismiss-zone="true"
+          className="sticky top-0 z-20 border-b border-border bg-card/95 px-4 pt-2 pb-2.5 backdrop-blur-md sm:px-6 sm:py-2.5 lg:py-3"
+        >
+          <div
+            aria-hidden="true"
+            className="mx-auto mb-2 h-1 w-9 rounded-full bg-border sm:hidden"
+          />
+          <div className="flex items-center justify-between gap-3">
+            {categoryBadge}
+            {modalUtilityControls}
+          </div>
         </div>
       )}
 

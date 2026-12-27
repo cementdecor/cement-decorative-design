@@ -91,7 +91,7 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
     },
     {
       id: "categories",
-      label: "Categories & Covers",
+      label: "Categories",
       badge: String(data.categories.length),
       icon: FolderOpen,
     },
@@ -121,7 +121,7 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
             Admin dashboard
           </h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            Upload designs, organize categories &amp; covers, manage Before &amp; After, and moderate community messages.
+            Upload designs, organize categories, manage Before &amp; After, and moderate community messages.
           </p>
         </div>
 

@@ -184,6 +184,7 @@ export function DesignImageCarousel({
   if (!primary) {
     return (
       <div
+        data-modal-dismiss-zone="true"
         className={`relative flex min-w-0 items-center justify-center bg-secondary/35 p-3 sm:p-5 lg:p-6 ${maxHeightVarClass}`}
       >
         <div className="flex aspect-[4/3] w-full max-w-md items-center justify-center rounded-xl bg-gradient-to-br from-[#efefef] to-[#e3e1dc] p-6 text-center text-sm text-muted-foreground shadow-soft">
@@ -203,6 +204,7 @@ export function DesignImageCarousel({
 
     return (
       <div
+        data-modal-dismiss-zone="true"
         className={`relative flex min-w-0 items-center justify-center bg-secondary/35 p-3 sm:p-5 lg:p-6 ${maxHeightVarClass}`}
       >
         <button
@@ -255,6 +257,7 @@ export function DesignImageCarousel({
   // Uses `touch-auto` so vertical scrolling works when swiping from the photo on mobile.
   return (
     <div
+      data-modal-dismiss-zone="true"
       className={`flex min-w-0 flex-col justify-center gap-3 bg-secondary/35 p-3 sm:p-5 lg:p-6 ${maxHeightVarClass}`}
       onKeyDown={handleKeyDown}
       tabIndex={0}

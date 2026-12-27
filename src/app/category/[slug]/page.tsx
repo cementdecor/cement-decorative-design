@@ -8,7 +8,7 @@ import { GalleryFeed } from "@/components/GalleryFeed";
 import { isCloudinaryConfigured } from "@/lib/cloudinary";
 import { SITE_CONFIG } from "@/lib/config";
 import { DEFAULT_FEED_LIMIT, getCategories, getFeedPage } from "@/lib/feed";
-import { DEFAULT_OG_IMAGE, getOgImageDescriptor } from "@/lib/seo";
+import { DEFAULT_OG_IMAGE } from "@/lib/seo";
 
 export const revalidate = 86400;
 
@@ -36,9 +36,7 @@ export async function generateMetadata({
 
   const description = `Browse handcrafted ${category.name.toLowerCase()} by ${SITE_CONFIG.studioName}.`;
   const fullTitle = `${category.name} — ${SITE_CONFIG.studioName}`;
-  const ogImage = category.coverPublicId
-    ? getOgImageDescriptor(category.coverPublicId, undefined, undefined, category.name)
-    : DEFAULT_OG_IMAGE;
+  const ogImage = DEFAULT_OG_IMAGE;
 
   return {
     title: category.name,

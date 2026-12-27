@@ -45,7 +45,7 @@ export default async function AdminPage() {
     supabase.rpc("get_site_stats"),
     supabase
       .from("categories")
-      .select("id, name, slug, sort_order, cover_image_id, created_at")
+      .select("id, name, slug, sort_order, created_at")
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true }),
     supabase
@@ -100,7 +100,6 @@ export default async function AdminPage() {
     name: c.name,
     slug: c.slug,
     sortOrder: c.sort_order,
-    coverImageId: c.cover_image_id,
     createdAt: c.created_at,
   }));
 

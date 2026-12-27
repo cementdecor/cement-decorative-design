@@ -50,7 +50,7 @@ function buildCloudinaryUrl(publicId: string, transformation: string): string {
   return `https://res.cloudinary.com/${encodeURIComponent(cloudName)}/image/upload/${transformation}/${encodedId}`;
 }
 
-/** Feed & category cover thumbnail (~30–50 KB WebP/AVIF). */
+/** Feed thumbnail (~30–50 KB WebP/AVIF). */
 export function getFeedThumbUrl(publicId: string): string {
   return buildCloudinaryUrl(publicId, CLOUDINARY_PRESETS.feedThumb);
 }

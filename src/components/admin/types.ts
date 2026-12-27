@@ -11,7 +11,6 @@ export interface AdminCategory {
   name: string;
   slug: string;
   sortOrder: number;
-  coverImageId: string | null;
   createdAt: string;
 }
 

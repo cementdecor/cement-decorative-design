@@ -57,11 +57,6 @@ export interface CreateCategoryInput {
   slug: string;
 }
 
-export interface SetCategoryCoverInput {
-  categoryId: string;
-  imageId: string | null;
-}
-
 export interface SaveBeforeAfterInput {
   beforePublicId: string;
   beforeWidth: number;
@@ -360,15 +355,6 @@ export async function updateImageAction(
     };
   }
 
-  // Keep category covers consistent: clear cover reference if moved out of old category.
-  if (existing.category_id !== input.categoryId) {
-    await guard.supabase
-      .from("categories")
-      .update({ cover_image_id: null })
-      .eq("cover_image_id", input.id)
-      .neq("id", input.categoryId);
-  }
-
   revalidateCatalogPaths();
   return { ok: true };
 }
@@ -598,8 +584,7 @@ export async function deleteImageAction(
 
   // 2. Delete the DB row first so failed DB writes never leave broken cards.
   //    ON DELETE CASCADE clears design_images, favorites, comments, inquiries;
-  //    ON DELETE SET NULL clears categories.cover_image_id, before_after.after_image_id,
-  //    and site_settings.hero_image_1/2/3_id.
+  //    ON DELETE SET NULL clears before_after.after_image_id and site_settings.hero_image_1/2/3_id.
   const { data: deleted, error: deleteError } = await guard.supabase
     .from("images")
     .delete()
@@ -827,61 +812,6 @@ export async function deleteCategoryAction(
   }
 
   if (!deleted) {
-    return { ok: false, error: "Category not found." };
-  }
-
-  revalidateCatalogPaths();
-  return { ok: true };
-}
-
-export async function setCategoryCoverAction(
-  input: SetCategoryCoverInput
-): Promise<AdminActionResult> {
-  const guard = await requireAdminAction();
-  if (!guard.ok) return { ok: false, error: guard.error };
-
-  if (!isValidUuid(input.categoryId)) {
-    return { ok: false, error: "Invalid category ID." };
-  }
-
-  if (input.imageId !== null) {
-    if (!isValidUuid(input.imageId)) {
-      return { ok: false, error: "Invalid cover image ID." };
-    }
-
-    const { data: img, error: imgError } = await guard.supabase
-      .from("images")
-      .select("id, category_id")
-      .eq("id", input.imageId)
-      .maybeSingle();
-
-    if (imgError || !img) {
-      return { ok: false, error: "Selected cover image was not found." };
-    }
-
-    if (img.category_id !== input.categoryId) {
-      return {
-        ok: false,
-        error: "Category cover must belong to the same category.",
-      };
-    }
-  }
-
-  const { data: updated, error: updateError } = await guard.supabase
-    .from("categories")
-    .update({ cover_image_id: input.imageId })
-    .eq("id", input.categoryId)
-    .select("id")
-    .maybeSingle();
-
-  if (updateError) {
-    return {
-      ok: false,
-      error: updateError.message || "Could not update category cover.",
-    };
-  }
-
-  if (!updated) {
     return { ok: false, error: "Category not found." };
   }
 

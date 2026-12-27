@@ -87,17 +87,6 @@ export function ImagesTablePanel({
     [categories]
   );
 
-  const coverImageCategoryNames = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const cat of categories) {
-      if (!cat.coverImageId) continue;
-      const existing = map.get(cat.coverImageId) ?? [];
-      existing.push(cat.name);
-      map.set(cat.coverImageId, existing);
-    }
-    return map;
-  }, [categories]);
-
   const heroSlotByImageId = useMemo(() => {
     const map = new Map<string, string>();
     if (heroShowcase.slot1Id) map.set(heroShowcase.slot1Id, "Hero #1");
@@ -494,7 +483,6 @@ export function ImagesTablePanel({
                 const thumbUrl = safeFeedThumbUrl(img.cloudinaryPublicId);
                 const categoryName =
                   categoryById.get(img.categoryId)?.name ?? "Unknown";
-                const coverFor = coverImageCategoryNames.get(img.id) ?? [];
                 const heroBadge = heroSlotByImageId.get(img.id) ?? null;
                 const isAfterShowcase = beforeAfterAfterId === img.id;
 
@@ -548,11 +536,6 @@ export function ImagesTablePanel({
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold text-secondary-foreground">
                             <Layers className="size-2.5" />
                             {img.slideCount} photos
-                          </span>
-                        )}
-                        {coverFor.length > 0 && (
-                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-foreground">
-                            Cover: {coverFor.join(", ")}
                           </span>
                         )}
                         {isAfterShowcase && (
@@ -894,7 +877,7 @@ export function ImagesTablePanel({
         title="Delete design permanently?"
         description={
           deleteTarget
-            ? `This will remove "${deleteTarget.title || "Untitled design"}" and all of its photos from Cloudinary and the database, clear any category cover, hero slot, or Before/After reference pointing to it, and delete its favorites, inquiries, and comments.`
+            ? `This will remove "${deleteTarget.title || "Untitled design"}" and all of its photos from Cloudinary and the database, clear any hero slot or Before/After reference pointing to it, and delete its favorites, inquiries, and comments.`
             : ""
         }
         confirmLabel="Delete design"
