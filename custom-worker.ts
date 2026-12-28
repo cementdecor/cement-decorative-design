@@ -1,11 +1,17 @@
 // @ts-expect-error `.open-next/worker.js` is generated during `opennextjs-cloudflare build`.
 import openNextHandler from "./.open-next/worker.js";
 import {
+  isValidUuid,
   pingDatabaseRest,
+  queryPublicDesignSlidesRest,
   queryPublicImagesPageRest,
   queryPublicSimilarDesignsRest,
   type PostgrestRuntimeEnv,
 } from "./src/lib/supabase/postgrest";
+
+const SLIDES_CACHE_NAME = "api-cache";
+const SLIDES_CACHE_CONTROL =
+  "public, max-age=60, s-maxage=60, stale-while-revalidate=300";
 
 const BASE_SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
@@ -139,6 +145,90 @@ export default {
           cacheControl,
           headOnly,
         );
+      }
+
+      const slidesMatch = pathname.match(/^\/api\/images\/([^/]+)\/slides\/?$/);
+      if (slidesMatch) {
+        let designId: string;
+        try {
+          designId = decodeURIComponent(slidesMatch[1]).trim();
+        } catch {
+          return jsonResponse(
+            { error: "Invalid design ID." },
+            400,
+            "no-store",
+            headOnly,
+          );
+        }
+        if (!isValidUuid(designId)) {
+          return jsonResponse(
+            { error: "Invalid design ID." },
+            400,
+            "no-store",
+            headOnly,
+          );
+        }
+
+        const normalizedId = designId.toLowerCase();
+        const cacheKey = new Request(
+          `https://cache.local/api/images/${encodeURIComponent(normalizedId)}/slides`,
+          { method: "GET" },
+        );
+
+        let cache: Cache | null = null;
+        try {
+          cache = await caches.open(SLIDES_CACHE_NAME);
+          const cached = await cache.match(cacheKey);
+          if (cached && cached.status === 200) {
+            const headers = new Headers(BASE_SECURITY_HEADERS);
+            headers.set("Content-Type", "application/json; charset=utf-8");
+            headers.set("Cache-Control", SLIDES_CACHE_CONTROL);
+            if (headOnly) {
+              if (cached.body) {
+                ctx.waitUntil(cached.body.cancel().catch(() => {}));
+              }
+              return new Response(null, { status: 200, headers });
+            }
+            return new Response(cached.body, { status: 200, headers });
+          }
+          if (cached?.body) {
+            ctx.waitUntil(cached.body.cancel().catch(() => {}));
+          }
+        } catch {
+          cache = null;
+        }
+
+        const result = await queryPublicDesignSlidesRest(
+          normalizedId,
+          getRuntimeEnv(env),
+        );
+
+        if (!result.ok) {
+          return jsonResponse(
+            { error: result.error },
+            result.status,
+            "no-store",
+            headOnly,
+          );
+        }
+
+        const payload = JSON.stringify({ slides: result.slides });
+        const headers = new Headers(BASE_SECURITY_HEADERS);
+        headers.set("Content-Type", "application/json; charset=utf-8");
+        headers.set("Cache-Control", SLIDES_CACHE_CONTROL);
+
+        if (cache) {
+          const cacheResponse = new Response(payload, {
+            status: 200,
+            headers: new Headers(headers),
+          });
+          ctx.waitUntil(cache.put(cacheKey, cacheResponse).catch(() => {}));
+        }
+
+        return new Response(headOnly ? null : payload, {
+          status: 200,
+          headers,
+        });
       }
 
       const similarMatch = pathname.match(/^\/api\/images\/([^/]+)\/similar\/?$/);

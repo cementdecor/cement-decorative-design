@@ -3,6 +3,10 @@
  * Avoids instantiating @supabase/supabase-js on latency/CPU-sensitive Worker routes.
  */
 import {
+  CLOUDINARY_PRESETS,
+  isValidCloudinaryPublicId,
+} from "../cloudinary";
+import {
   buildPostgrestTokenOrClause,
   decodeSearchOffsetCursor,
   encodeSearchOffsetCursor,
@@ -21,7 +25,7 @@ export interface PostgrestRuntimeEnv {
 export interface PublicFeedDesignItem {
   id: string;
   cloudinaryPublicId: string;
-  thumbUrl: string;
+  thumbUrl: string | null;
   width: number;
   height: number;
   title: string;
@@ -33,6 +37,16 @@ export interface PublicFeedDesignItem {
   createdAt: string;
   isFeatured: boolean;
   slideCount: number;
+}
+
+export interface PublicDesignSlide {
+  id: string;
+  cloudinaryPublicId: string;
+  thumbUrl: string;
+  hdUrl: string;
+  width: number;
+  height: number;
+  sortOrder: number;
 }
 
 interface RawImageRow {
@@ -48,17 +62,39 @@ interface RawImageRow {
   is_featured?: boolean | null;
   design_images?: Array<{ count?: number | null }> | null;
   categories:
-    | { id: string; name: string; slug: string }
-    | Array<{ id: string; name: string; slug: string }>
+    | { id?: string; name: string; slug: string }
+    | Array<{ id?: string; name: string; slug: string }>
     | null;
+}
+
+interface RawSlideRow {
+  id: string;
+  cloudinary_public_id: string;
+  width: number;
+  height: number;
+  sort_order: number;
+}
+
+interface RawFallbackImageRow {
+  id: string;
+  cloudinary_public_id: string;
+  width: number;
+  height: number;
 }
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_TIMESTAMP_REGEX =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const CLOUD_NAME_PATTERN = /^[a-z0-9_-]+$/i;
 
 const SEARCH_FETCH_LIMIT = 100;
+const SIMILAR_FETCH_LIMIT = 200;
+const DEFAULT_SIMILAR_LIMIT = 16;
+const MAX_SIMILAR_LIMIT = 20;
+
+const IMAGE_SELECT_COLS =
+  "id,cloudinary_public_id,width,height,title,description,category_id,tags,created_at,is_featured,design_images(count),categories!images_category_id_fkey(id,name,slug)";
 
 export function isValidUuid(value: string): boolean {
   return UUID_REGEX.test(value.trim());
@@ -77,9 +113,9 @@ function resolveEnv(runtimeEnv?: PostgrestRuntimeEnv) {
     "";
 
   return {
-    supabaseUrl: supabaseUrl.replace(/\/+$/, ""),
+    supabaseUrl: supabaseUrl.trim().replace(/\/+$/, ""),
     supabaseAnonKey,
-    cloudinaryCloudName,
+    cloudinaryCloudName: cloudinaryCloudName.trim(),
   };
 }
 
@@ -91,13 +127,47 @@ function buildRestHeaders(anonKey: string): Record<string, string> {
   };
 }
 
-function buildThumbUrl(publicId: string, cloudName: string): string {
-  const cleanId = publicId.replace(/^\/+/, "");
-  const encodedPath = cleanId.split("/").map(encodeURIComponent).join("/");
-  if (!cloudName) {
-    return cleanId;
+async function safeCancelBody(res: Response | null | undefined): Promise<void> {
+  if (!res?.body) return;
+  try {
+    await res.body.cancel();
+  } catch {
+    // Ignore stream cancellation errors.
   }
-  return `https://res.cloudinary.com/${encodeURIComponent(cloudName)}/image/upload/w_480,c_limit,f_auto,q_auto:eco/${encodedPath}`;
+}
+
+function buildCloudinaryUrl(
+  publicId: string | null | undefined,
+  cloudName: string,
+  transformation: string,
+): string | null {
+  const trimmedCloud = cloudName.trim();
+  if (!trimmedCloud || !CLOUD_NAME_PATTERN.test(trimmedCloud)) {
+    return null;
+  }
+  if (!publicId || !isValidCloudinaryPublicId(publicId)) {
+    return null;
+  }
+  const encodedPath = publicId
+    .trim()
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `https://res.cloudinary.com/${encodeURIComponent(trimmedCloud)}/image/upload/${transformation}/${encodedPath}`;
+}
+
+function buildThumbUrl(
+  publicId: string | null | undefined,
+  cloudName: string,
+): string | null {
+  return buildCloudinaryUrl(publicId, cloudName, CLOUDINARY_PRESETS.feedThumb);
+}
+
+function buildHdUrl(
+  publicId: string | null | undefined,
+  cloudName: string,
+): string | null {
+  return buildCloudinaryUrl(publicId, cloudName, CLOUDINARY_PRESETS.hd);
 }
 
 function toBase64Url(raw: string): string {
@@ -180,12 +250,40 @@ function mapRawRow(row: RawImageRow, cloudName: string): PublicFeedDesignItem {
     description: row.description ?? "",
     categoryId: category?.id ?? row.category_id,
     categoryName: category?.name ?? "Design",
-    categorySlug: category?.slug ?? "all",
+    categorySlug: category?.slug ?? "",
     tags: Array.isArray(row.tags) ? row.tags : [],
     createdAt: row.created_at,
     isFeatured: Boolean(row.is_featured),
     slideCount: extractSlideCount(row),
   };
+}
+
+function normalizeTagSet(
+  tags: readonly string[] | null | undefined,
+): Set<string> {
+  const normalized = new Set<string>();
+  if (!Array.isArray(tags)) return normalized;
+  for (const tag of tags) {
+    if (typeof tag !== "string") continue;
+    const cleaned = tag.trim().toLowerCase();
+    if (cleaned) normalized.add(cleaned);
+  }
+  return normalized;
+}
+
+function hasOverlappingNormalizedTag(
+  tags: readonly string[] | null | undefined,
+  targetTags: ReadonlySet<string>,
+): boolean {
+  if (targetTags.size === 0 || !Array.isArray(tags) || tags.length === 0) {
+    return false;
+  }
+  for (const tag of tags) {
+    if (typeof tag !== "string") continue;
+    const cleaned = tag.trim().toLowerCase();
+    if (cleaned && targetTags.has(cleaned)) return true;
+  }
+  return false;
 }
 
 function fisherYatesShuffle<T>(items: T[]): T[] {
@@ -315,11 +413,9 @@ export async function queryPublicImagesPageRest(
   }
 
   const isCategoryFeed = Boolean(resolvedCategoryId);
-  const selectCols =
-    "id,cloudinary_public_id,width,height,title,description,category_id,tags,created_at,is_featured,design_images(count),categories!images_category_id_fkey!inner(id,name,slug)";
 
   const params = new URLSearchParams({
-    select: selectCols,
+    select: IMAGE_SELECT_COLS,
     order:
       isCategoryFeed && !isSearch
         ? "is_featured.desc,created_at.desc,id.desc"
@@ -417,9 +513,122 @@ export async function queryPublicImagesPageRest(
   return { ok: true, items, nextCursor, hasMore, isSearch: false };
 }
 
+export async function queryPublicDesignSlidesRest(
+  imageId: string,
+  runtimeEnv?: PostgrestRuntimeEnv,
+): Promise<
+  | { ok: true; slides: PublicDesignSlide[] }
+  | { ok: false; status: number; error: string }
+> {
+  if (!isValidUuid(imageId)) {
+    return { ok: false, status: 400, error: "Invalid design ID." };
+  }
+
+  const { supabaseUrl, supabaseAnonKey, cloudinaryCloudName } =
+    resolveEnv(runtimeEnv);
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return { ok: false, status: 500, error: "Supabase configuration missing." };
+  }
+
+  const cleanId = imageId.trim().toLowerCase();
+  const headers = buildRestHeaders(supabaseAnonKey);
+
+  const slidesParams = new URLSearchParams({
+    select: "id,cloudinary_public_id,width,height,sort_order",
+    image_id: `eq.${cleanId}`,
+    order: "sort_order.asc",
+  });
+  const fallbackParams = new URLSearchParams({
+    select: "id,cloudinary_public_id,width,height",
+    id: `eq.${cleanId}`,
+    limit: "1",
+  });
+
+  try {
+    // Run primary slide list and fallback base row in parallel to guarantee 1 RTT
+    // even when `design_images` is empty (fallback) or the design does not exist (404).
+    const [slidesRes, fallbackRes] = await Promise.all([
+      fetch(`${supabaseUrl}/rest/v1/design_images?${slidesParams.toString()}`, {
+        headers,
+      }),
+      fetch(`${supabaseUrl}/rest/v1/images?${fallbackParams.toString()}`, {
+        headers,
+      }).catch(() => null),
+    ]);
+
+    if (!slidesRes.ok) {
+      await safeCancelBody(slidesRes);
+      await safeCancelBody(fallbackRes);
+      return { ok: false, status: 500, error: "Could not load design slides." };
+    }
+
+    const rawSlides = (await slidesRes.json()) as RawSlideRow[];
+    const slides: PublicDesignSlide[] = [];
+    for (const row of rawSlides) {
+      const thumbUrl = buildThumbUrl(
+        row.cloudinary_public_id,
+        cloudinaryCloudName,
+      );
+      const hdUrl = buildHdUrl(row.cloudinary_public_id, cloudinaryCloudName);
+      if (!thumbUrl || !hdUrl) continue;
+      slides.push({
+        id: row.id,
+        cloudinaryPublicId: row.cloudinary_public_id,
+        thumbUrl,
+        hdUrl,
+        width: row.width,
+        height: row.height,
+        sortOrder: row.sort_order,
+      });
+    }
+
+    if (slides.length > 0) {
+      await safeCancelBody(fallbackRes);
+      return { ok: true, slides };
+    }
+
+    if (!fallbackRes || !fallbackRes.ok) {
+      await safeCancelBody(fallbackRes);
+      return { ok: false, status: 500, error: "Could not load design slides." };
+    }
+
+    const fallbackRows = (await fallbackRes.json()) as RawFallbackImageRow[];
+    const primary = fallbackRows[0];
+    if (!primary) {
+      return { ok: false, status: 404, error: "Design not found." };
+    }
+
+    const thumbUrl = buildThumbUrl(
+      primary.cloudinary_public_id,
+      cloudinaryCloudName,
+    );
+    const hdUrl = buildHdUrl(primary.cloudinary_public_id, cloudinaryCloudName);
+    if (!thumbUrl || !hdUrl) {
+      return { ok: false, status: 404, error: "Design not found." };
+    }
+
+    return {
+      ok: true,
+      slides: [
+        {
+          id: `primary-${primary.id}`,
+          cloudinaryPublicId: primary.cloudinary_public_id,
+          thumbUrl,
+          hdUrl,
+          width: primary.width,
+          height: primary.height,
+          sortOrder: 0,
+        },
+      ],
+    };
+  } catch {
+    return { ok: false, status: 500, error: "Could not load design slides." };
+  }
+}
+
 export async function queryPublicSimilarDesignsRest(
   imageId: string,
-  limit = 16,
+  limit = DEFAULT_SIMILAR_LIMIT,
   runtimeEnv?: PostgrestRuntimeEnv,
 ): Promise<
   | { ok: true; items: PublicFeedDesignItem[]; hasMore: boolean }
@@ -435,83 +644,91 @@ export async function queryPublicSimilarDesignsRest(
     return { ok: false, status: 500, error: "Supabase configuration missing." };
   }
 
+  const normalizedId = imageId.trim().toLowerCase();
+  const requestedLimit = Number(limit);
+  const safeLimit = Number.isFinite(requestedLimit)
+    ? Math.min(MAX_SIMILAR_LIMIT, Math.max(1, Math.trunc(requestedLimit)))
+    : DEFAULT_SIMILAR_LIMIT;
+
+  const headers = buildRestHeaders(supabaseAnonKey);
   const targetParams = new URLSearchParams({
     select: "id,category_id,tags",
-    id: `eq.${imageId}`,
+    id: `eq.${normalizedId}`,
     limit: "1",
   });
-  const targetRes = await fetch(
-    `${supabaseUrl}/rest/v1/images?${targetParams.toString()}`,
-    { headers: buildRestHeaders(supabaseAnonKey) },
-  );
-  if (!targetRes.ok) {
-    return { ok: false, status: 500, error: "Failed to load target design." };
-  }
-  const targets = (await targetRes.json()) as Array<{
-    id: string;
-    category_id: string;
-    tags: string[] | null;
-  }>;
-  if (!targets.length) {
-    return { ok: false, status: 404, error: "Design not found." };
-  }
-
-  const target = targets[0];
-  const targetTagSet = new Set(
-    Array.isArray(target.tags)
-      ? target.tags.map((t) => t.trim().toLowerCase()).filter(Boolean)
-      : [],
-  );
-
-  const selectCols =
-    "id,cloudinary_public_id,width,height,title,description,category_id,tags,created_at,is_featured,design_images(count),categories!images_category_id_fkey!inner(id,name,slug)";
   const candParams = new URLSearchParams({
-    select: selectCols,
-    id: `neq.${imageId}`,
+    select: IMAGE_SELECT_COLS,
+    id: `neq.${normalizedId}`,
     order: "created_at.desc,id.desc",
-    limit: "200",
+    limit: String(SIMILAR_FETCH_LIMIT),
   });
-  const candRes = await fetch(
-    `${supabaseUrl}/rest/v1/images?${candParams.toString()}`,
-    { headers: buildRestHeaders(supabaseAnonKey) },
-  );
 
-  if (!candRes.ok) {
-    return { ok: false, status: 500, error: "Failed to load similar designs." };
-  }
+  try {
+    // Run target lookup and bounded candidate fetch in parallel (1 RTT total).
+    const [targetRes, candRes] = await Promise.all([
+      fetch(`${supabaseUrl}/rest/v1/images?${targetParams.toString()}`, {
+        headers,
+      }),
+      fetch(`${supabaseUrl}/rest/v1/images?${candParams.toString()}`, {
+        headers,
+      }),
+    ]);
 
-  const candidates = (await candRes.json()) as RawImageRow[];
-  const group1: PublicFeedDesignItem[] = [];
-  const group2: PublicFeedDesignItem[] = [];
-  const group3: PublicFeedDesignItem[] = [];
-
-  for (const row of candidates) {
-    const item = mapRawRow(row, cloudinaryCloudName);
-    const sameCategory = row.category_id === target.category_id;
-    const sharedTag =
-      targetTagSet.size > 0 &&
-      item.tags.some((tag) => targetTagSet.has(tag.trim().toLowerCase()));
-
-    if (sameCategory && sharedTag) {
-      group1.push(item);
-    } else if (sameCategory || sharedTag) {
-      group2.push(item);
-    } else {
-      group3.push(item);
+    if (!targetRes.ok) {
+      await safeCancelBody(targetRes);
+      await safeCancelBody(candRes);
+      return { ok: false, status: 500, error: "Could not load similar designs." };
     }
+
+    const targets = (await targetRes.json()) as Array<{
+      id: string;
+      category_id: string;
+      tags: string[] | null;
+    }>;
+    if (!targets.length) {
+      await safeCancelBody(candRes);
+      return { ok: false, status: 404, error: "Design not found." };
+    }
+
+    if (!candRes.ok) {
+      await safeCancelBody(candRes);
+      return { ok: false, status: 500, error: "Could not load similar designs." };
+    }
+
+    const target = targets[0];
+    const targetTagSet = normalizeTagSet(target.tags);
+    const candidates = (await candRes.json()) as RawImageRow[];
+
+    const group1: RawImageRow[] = [];
+    const group2: RawImageRow[] = [];
+    const group3: RawImageRow[] = [];
+
+    for (const row of candidates) {
+      const sameCategory = row.category_id === target.category_id;
+      const sharedTag = hasOverlappingNormalizedTag(row.tags, targetTagSet);
+
+      if (sameCategory && sharedTag) {
+        group1.push(row);
+      } else if (sameCategory || sharedTag) {
+        group2.push(row);
+      } else {
+        group3.push(row);
+      }
+    }
+
+    const combined = [
+      ...fisherYatesShuffle(group1),
+      ...fisherYatesShuffle(group2),
+      ...fisherYatesShuffle(group3),
+    ];
+
+    const hasMore = combined.length > safeLimit;
+    const items = combined
+      .slice(0, safeLimit)
+      .map((row) => mapRawRow(row, cloudinaryCloudName));
+
+    return { ok: true, items, hasMore };
+  } catch {
+    return { ok: false, status: 500, error: "Could not load similar designs." };
   }
-
-  const combined = [
-    ...fisherYatesShuffle(group1),
-    ...fisherYatesShuffle(group2),
-    ...fisherYatesShuffle(group3),
-  ];
-
-  const safeLimit = Math.min(Math.max(limit, 1), 20);
-  const hasMore = combined.length > safeLimit;
-  return {
-    ok: true,
-    items: combined.slice(0, safeLimit),
-    hasMore,
-  };
 }
