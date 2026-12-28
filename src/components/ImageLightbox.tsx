@@ -107,6 +107,9 @@ export function ImageLightbox({
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onIndexChangeRef = useRef(onIndexChange);
   onIndexChangeRef.current = onIndexChange;
+  const initialIndexRef = useRef(initialIndex);
+  initialIndexRef.current = initialIndex;
+  const wasOpenRef = useRef(false);
 
   const resolvedSlides = useMemo(() => {
     if (slides && slides.length > 0) return slides;
@@ -135,8 +138,17 @@ export function ImageLightbox({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    const clamped = Math.min(Math.max(0, initialIndex), Math.max(0, total - 1));
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    const clamped = Math.min(
+      Math.max(0, initialIndexRef.current),
+      Math.max(0, total - 1)
+    );
     setActiveIndex(clamped);
 
     const frame = requestAnimationFrame(() => {
@@ -152,7 +164,7 @@ export function ImageLightbox({
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [open, initialIndex, total]);
+  }, [open, total]);
 
   const goToSlide = useCallback(
     (index: number) => {
@@ -190,9 +202,11 @@ export function ImageLightbox({
         handleClose();
       } else if (total > 1 && e.key === "ArrowLeft") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         goToSlide(activeIndex - 1);
       } else if (total > 1 && e.key === "ArrowRight") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         goToSlide(activeIndex + 1);
       }
     }

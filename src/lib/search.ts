@@ -27,9 +27,13 @@ export function normalizeSearchInput(raw: string | null | undefined): string {
  * Parse a user search query into a normalized phrase and deduplicated tokens.
  */
 export function parseSearchQuery(raw: string | undefined): ParsedSearchQuery {
+  if (raw === undefined || raw === "") {
+    return { hasInput: false, phrase: "", tokens: [] };
+  }
+
   const clamped = normalizeSearchInput(raw).trim();
   if (!clamped) {
-    return { hasInput: false, phrase: "", tokens: [] };
+    return { hasInput: true, phrase: "", tokens: [] };
   }
 
   const phrase = clamped.replace(/\s+/g, " ").toLowerCase();

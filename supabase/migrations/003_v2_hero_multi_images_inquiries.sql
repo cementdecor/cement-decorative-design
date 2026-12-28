@@ -598,7 +598,7 @@ begin
   select d.cloudinary_public_id, d.width, d.height
     into v_new_pub, v_new_w, v_new_h
   from public.design_images d
-  where d.image_id = v_image_id
+  where d.image_id = p_image_id
     and d.sort_order = 0;
 
   if v_new_pub is not null then

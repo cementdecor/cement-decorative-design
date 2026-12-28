@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
       limit,
     });
 
-    const cacheHeader = rawQuery.trim()
+    const cacheHeader = rawQuery
       ? "no-store"
       : "public, max-age=0, s-maxage=15, stale-while-revalidate=30";
 
@@ -105,7 +105,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (body.mode !== "home") {
+  if (!body || typeof body !== "object" || body.mode !== "home") {
     return NextResponse.json(
       { error: "Unsupported feed mode." },
       { status: 400, headers: { "Cache-Control": "no-store" } }

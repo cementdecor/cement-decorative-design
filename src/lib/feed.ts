@@ -614,9 +614,10 @@ export async function getHomeFeedPage(
 
 /**
  * Signed-in Home Feed:
- * 1. Designs sharing a category or tag with user's favorites/inquiries (newest first)
- * 2. Exact cached guest order (skipping already-placed IDs)
- * Filters out already-shown `excludeIds` so mid-scroll favorites never skip or duplicate rows.
+ * 1. Tier 1: matches BOTH a preferred category AND at least one preferred tag (Fisher-Yates shuffled)
+ * 2. Tier 2: matches EITHER a preferred category OR at least one preferred tag (Fisher-Yates shuffled)
+ * 3. Tier 3: remaining designs in cached guest order (popular -> featured -> newest)
+ * Filters out already-shown `excludeIds` so multi-batch scrolling stays duplicate-free.
  */
 export async function getPersonalizedHomeFeedPage(
   userId: string,
@@ -696,27 +697,38 @@ export async function getPersonalizedHomeFeedPage(
     catalogById.set(item.id, item);
   }
 
-  const ordered: string[] = [];
+  const tier1Ids: string[] = [];
+  const tier2Ids: string[] = [];
   const placed = new Set<string>();
 
-  // `catalog` is already sorted newest-first (`created_at desc, id desc`).
   for (const item of catalog) {
-    const matchesCategory = preferredCategories.has(item.categoryId);
-    const matchesTag =
+    if (placed.has(item.id)) continue;
+    const sameCategory = preferredCategories.has(item.categoryId);
+    const sharedTag =
       preferredTags.size > 0 && hasOverlappingNormalizedTag(item.tags, preferredTags);
 
-    if (matchesCategory || matchesTag) {
+    if (sameCategory && sharedTag) {
       placed.add(item.id);
-      ordered.push(item.id);
+      tier1Ids.push(item.id);
+    } else if (sameCategory || sharedTag) {
+      placed.add(item.id);
+      tier2Ids.push(item.id);
     }
   }
 
+  const tier3Ids: string[] = [];
   for (const id of guestOrderedIds) {
     if (!placed.has(id)) {
       placed.add(id);
-      ordered.push(id);
+      tier3Ids.push(id);
     }
   }
+
+  const ordered = [
+    ...fisherYatesShuffle(tier1Ids),
+    ...fisherYatesShuffle(tier2Ids),
+    ...tier3Ids,
+  ];
 
   const excludeSet = sanitizeExcludeSet(options.excludeIds, MAX_HOME_EXCLUDE_IDS);
   return sliceByOrderedIds(ordered, catalogById, excludeSet, limit);

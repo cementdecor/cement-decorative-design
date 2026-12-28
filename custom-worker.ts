@@ -183,9 +183,8 @@ export class PublicApi extends WorkerEntrypoint<CloudflareEnv> {
       return jsonResponse(
         { items: result.items, hasMore: result.hasMore },
         200,
-        PUBLIC_API_BROWSER_CACHE_CONTROL,
+        "no-store",
         headOnly,
-        PUBLIC_API_CDN_CACHE_CONTROL,
       );
     }
 

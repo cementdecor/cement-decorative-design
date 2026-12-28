@@ -3,6 +3,39 @@ import { NextResponse, type NextRequest } from "next/server";
 import { verifyAdminAccess } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 
+const SCRIPT_SRC =
+  process.env.NODE_ENV === "development"
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+    : "script-src 'self' 'unsafe-inline'";
+
+const CSP_DIRECTIVES = [
+  "default-src 'self'",
+  SCRIPT_SRC,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://res.cloudinary.com https://lh3.googleusercontent.com",
+  "font-src 'self' data:",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.cloudinary.com",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
+const BASE_SECURITY_HEADERS: Record<string, string> = {
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Content-Security-Policy": CSP_DIRECTIVES,
+};
+
+function applySecurityHeaders(response: NextResponse): NextResponse {
+  response.headers.set("Cache-Control", "no-store");
+  for (const [key, value] of Object.entries(BASE_SECURITY_HEADERS)) {
+    response.headers.set(key, value);
+  }
+  return response;
+}
+
 function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
@@ -24,16 +57,18 @@ export async function middleware(request: NextRequest) {
 
   if (!hasAuthCookie) {
     if (isAdminApi) {
-      return NextResponse.json(
-        { error: "Authentication required." },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
+      return applySecurityHeaders(
+        NextResponse.json(
+          { error: "Authentication required." },
+          { status: 401 }
+        )
       );
     }
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.search = "";
     loginUrl.searchParams.set("next", `${pathname}${search}`);
-    return NextResponse.redirect(loginUrl);
+    return applySecurityHeaders(NextResponse.redirect(loginUrl));
   }
 
   let supabaseResponse = NextResponse.next({
@@ -45,16 +80,18 @@ export async function middleware(request: NextRequest) {
 
   if (!supabaseUrl || !supabaseAnonKey) {
     if (isAdminApi) {
-      return NextResponse.json(
-        { error: "Authentication service is not configured." },
-        { status: 500, headers: { "Cache-Control": "no-store" } }
+      return applySecurityHeaders(
+        NextResponse.json(
+          { error: "Authentication service is not configured." },
+          { status: 500 }
+        )
       );
     }
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.search = "";
     loginUrl.searchParams.set("next", `${pathname}${search}`);
-    return NextResponse.redirect(loginUrl);
+    return applySecurityHeaders(NextResponse.redirect(loginUrl));
   }
 
   const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
@@ -79,9 +116,11 @@ export async function middleware(request: NextRequest) {
   const auth = await verifyAdminAccess(supabase);
   if (!auth.ok) {
     if (isAdminApi) {
-      const denied = NextResponse.json(
-        { error: auth.error },
-        { status: auth.status, headers: { "Cache-Control": "no-store" } }
+      const denied = applySecurityHeaders(
+        NextResponse.json(
+          { error: auth.error },
+          { status: auth.status }
+        )
       );
       copyRefreshedCookies(supabaseResponse, denied);
       return denied;
@@ -96,14 +135,14 @@ export async function middleware(request: NextRequest) {
       redirectUrl.searchParams.set("error", "forbidden");
     }
 
-    const redirectResponse = NextResponse.redirect(redirectUrl);
-    redirectResponse.headers.set("Cache-Control", "no-store");
+    const redirectResponse = applySecurityHeaders(
+      NextResponse.redirect(redirectUrl)
+    );
     copyRefreshedCookies(supabaseResponse, redirectResponse);
     return redirectResponse;
   }
 
-  supabaseResponse.headers.set("Cache-Control", "no-store");
-  return supabaseResponse;
+  return applySecurityHeaders(supabaseResponse);
 }
 
 export const config = {

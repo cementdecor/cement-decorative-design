@@ -121,6 +121,56 @@ async function lookupImageCategorySlug(
   );
 }
 
+const SLIDES_CACHE_NAME = "api-cache";
+const SLIDES_CACHE_ORIGIN = "https://cache.local";
+const SLIDES_PURGE_BATCH_SIZE = 20;
+const SLIDES_PURGE_PAGE_SIZE = 1000;
+const SLIDES_PURGE_MAX_IDS = 5000;
+
+function buildSlidesCacheKey(imageId: string): Request {
+  const normalizedId = imageId.trim().toLowerCase();
+  return new Request(
+    `${SLIDES_CACHE_ORIGIN}/api/images/${encodeURIComponent(normalizedId)}/slides`,
+    { method: "GET" }
+  );
+}
+
+async function purgeSlidesEdgeCache(imageId: string): Promise<void> {
+  if (!isValidUuid(imageId)) return;
+  if (typeof caches === "undefined") return;
+  try {
+    const cache = await caches.open(SLIDES_CACHE_NAME);
+    await cache.delete(buildSlidesCacheKey(imageId));
+  } catch {
+    // Ignore Cache API unavailability in local Node/dev or transient edge errors.
+  }
+}
+
+async function purgeManySlidesEdgeCache(
+  imageIds: readonly string[]
+): Promise<void> {
+  if (imageIds.length === 0) return;
+  if (typeof caches === "undefined") return;
+  try {
+    const cache = await caches.open(SLIDES_CACHE_NAME);
+    const uniqueIds = Array.from(
+      new Set(
+        imageIds
+          .filter((id) => isValidUuid(id))
+          .map((id) => id.trim().toLowerCase())
+      )
+    );
+    for (let i = 0; i < uniqueIds.length; i += SLIDES_PURGE_BATCH_SIZE) {
+      const batch = uniqueIds.slice(i, i + SLIDES_PURGE_BATCH_SIZE);
+      await Promise.allSettled(
+        batch.map((id) => cache.delete(buildSlidesCacheKey(id)))
+      );
+    }
+  } catch {
+    // Ignore Cache API unavailability in local Node/dev or transient edge errors.
+  }
+}
+
 function revalidateCatalogScopes(options: {
   tags: readonly string[];
   paths?: ReadonlyArray<string | null | undefined>;
@@ -496,6 +546,7 @@ export async function addDesignSlidesAction(
     ],
     paths: ["/", `/design/${imageId}`, catSlug ? `/category/${catSlug}` : null],
   });
+  await purgeSlidesEdgeCache(imageId);
 
   const added: AdminDesignSlide[] = (data ?? []).map((row) => ({
     id: row.id,
@@ -571,6 +622,7 @@ export async function reorderDesignSlidesAction(
       "/sitemap.xml",
     ],
   });
+  await purgeSlidesEdgeCache(imageId);
   return { ok: true };
 }
 
@@ -630,6 +682,9 @@ export async function deleteDesignSlideAction(
       "/sitemap.xml",
     ],
   });
+  if (parentImageId) {
+    await purgeSlidesEdgeCache(parentImageId);
+  }
 
   let warning: string | undefined;
   if (isStudioCloudinaryPublicId(outcome.deleted_public_id)) {
@@ -742,6 +797,7 @@ export async function deleteImageAction(
       "/sitemap.xml",
     ],
   });
+  await purgeSlidesEdgeCache(imageId);
 
   // 3. Clean up every collected Cloudinary asset after DB delete succeeds.
   const failedAssets: string[] = [];
@@ -1233,6 +1289,31 @@ export async function refreshPublicCacheAction(): Promise<AdminActionResult> {
   });
   revalidatePath("/category/[slug]", "page");
   revalidatePath("/design/[id]", "page");
+
+  if (typeof caches !== "undefined") {
+    try {
+      const imageIds: string[] = [];
+      for (
+        let offset = 0;
+        offset < SLIDES_PURGE_MAX_IDS;
+        offset += SLIDES_PURGE_PAGE_SIZE
+      ) {
+        const { data, error } = await guard.supabase
+          .from("images")
+          .select("id")
+          .order("id", { ascending: true })
+          .range(offset, offset + SLIDES_PURGE_PAGE_SIZE - 1);
+        if (error || !data?.length) break;
+        for (const row of data) {
+          if (row.id) imageIds.push(row.id);
+        }
+        if (data.length < SLIDES_PURGE_PAGE_SIZE) break;
+      }
+      await purgeManySlidesEdgeCache(imageIds);
+    } catch {
+      // Never fail manual refresh if edge cache purge encounters an error.
+    }
+  }
 
   return { ok: true };
 }
