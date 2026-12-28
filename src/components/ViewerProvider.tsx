@@ -38,6 +38,7 @@ interface ViewerContextValue {
   setCommentsEnabled: (enabled: boolean) => void;
   favoriteIds: Set<string>;
   isFavorited: (imageId: string) => boolean;
+  isFavoritePending: (imageId: string) => boolean;
   toggleFavorite: (imageId: string, nextPath?: string) => Promise<boolean>;
   openAuthModal: (options?: AuthModalOptions) => void;
   closeAuthModal: () => void;
@@ -76,6 +77,7 @@ export function ViewerProvider({
   } | null>(null);
 
   const pendingFavoritesRef = useRef<Set<string>>(new Set());
+  const pendingSignInToastRef = useRef(false);
   const favoriteIdsRef = useRef<Set<string>>(favoriteIds);
   favoriteIdsRef.current = favoriteIds;
 
@@ -139,6 +141,7 @@ export function ViewerProvider({
       const seq = ++syncSeq;
 
       if (!authUser) {
+        pendingSignInToastRef.current = false;
         setUser(null);
         setFavoriteIds(new Set());
         setAuthLoaded(true);
@@ -156,7 +159,6 @@ export function ViewerProvider({
       );
       setAuthModalState((prev) => (prev.open ? { open: false } : prev));
 
-      let shouldShowSignInToast = false;
       if (typeof document !== "undefined") {
         const hasSignInNotice = document.cookie
           .split(";")
@@ -164,7 +166,7 @@ export function ViewerProvider({
         if (hasSignInNotice) {
           document.cookie =
             "cdd_auth_notice=; path=/; max-age=0; SameSite=Lax";
-          shouldShowSignInToast = true;
+          pendingSignInToastRef.current = true;
         }
       }
 
@@ -188,7 +190,8 @@ export function ViewerProvider({
       });
       setAuthLoaded(true);
 
-      if (shouldShowSignInToast) {
+      if (pendingSignInToastRef.current) {
+        pendingSignInToastRef.current = false;
         setToast({
           kind: "success",
           message:
@@ -293,6 +296,11 @@ export function ViewerProvider({
     [favoriteIds]
   );
 
+  const isFavoritePending = useCallback(
+    (imageId: string) => pendingFavoritesRef.current.has(imageId),
+    []
+  );
+
   const toggleFavorite = useCallback(
     async (imageId: string, nextPath?: string): Promise<boolean> => {
       if (!userRef.current) {
@@ -321,6 +329,9 @@ export function ViewerProvider({
 
       try {
         const result = await toggleFavoriteAction(imageId, desiredState);
+        // Clear pending flag before updating favoriteIds so consumers (e.g. FavoritesGrid)
+        // observe the settled state and refetch after the DB write has committed.
+        pendingFavoritesRef.current.delete(imageId);
         if (!result.ok) {
           setFavoriteIds((prev) => {
             const reverted = new Set(prev);
@@ -352,6 +363,7 @@ export function ViewerProvider({
 
         return true;
       } catch {
+        pendingFavoritesRef.current.delete(imageId);
         setFavoriteIds((prev) => {
           const reverted = new Set(prev);
           if (wasFavorited) reverted.add(imageId);
@@ -378,6 +390,7 @@ export function ViewerProvider({
       setCommentsEnabled,
       favoriteIds,
       isFavorited,
+      isFavoritePending,
       toggleFavorite,
       openAuthModal,
       closeAuthModal,
@@ -390,6 +403,7 @@ export function ViewerProvider({
       commentsEnabled,
       favoriteIds,
       isFavorited,
+      isFavoritePending,
       toggleFavorite,
       openAuthModal,
       closeAuthModal,

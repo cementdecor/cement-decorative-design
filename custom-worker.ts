@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 // @ts-ignore `.open-next/worker.js` is generated during `opennextjs-cloudflare build`.
 import openNextHandler from "./.open-next/worker.js";
+import { isValidCategorySlug } from "./src/lib/admin-helpers";
 import {
   isValidUuid,
   pingDatabaseRest,
@@ -66,6 +67,16 @@ export class PublicApi extends WorkerEntrypoint<CloudflareEnv> {
     const runtimeEnv = getRuntimeEnv(this.env);
 
     if (pathname === "/api/images" || pathname === "/api/images/") {
+      const rawCategory =
+        url.searchParams.get("category")?.trim().toLowerCase() ?? "";
+      if (rawCategory && !isValidCategorySlug(rawCategory)) {
+        return jsonResponse(
+          { error: "Invalid category slug." },
+          400,
+          "no-store",
+          headOnly,
+        );
+      }
       const limitParam = url.searchParams.get("limit");
       let parsedLimit = 20;
       if (limitParam !== null && limitParam.trim() !== "") {
@@ -99,7 +110,7 @@ export class PublicApi extends WorkerEntrypoint<CloudflareEnv> {
           limit: parsedLimit,
           cursor: url.searchParams.get("cursor"),
           offset: parsedOffset,
-          categorySlug: url.searchParams.get("category"),
+          categorySlug: rawCategory || null,
           q: url.searchParams.get("q"),
         },
         runtimeEnv,

@@ -155,8 +155,9 @@ export function GalleryFeed({
     lastSucceededQueryRef.current = null;
     preSearchSnapshotRef.current = null;
     shownIdsRef.current = new Set(initialItems.map((item) => item.id));
-    homeOrderModeRef.current = "guest";
-  }, [initialItems, initialNextCursor, initialHasMore, categorySlug]);
+    homeOrderModeRef.current =
+      isHomeMode && userIdRef.current ? "personal" : "guest";
+  }, [initialItems, initialNextCursor, initialHasMore, categorySlug, isHomeMode]);
 
   // Apply personalized ordering on the next batch only (never reshuffle SSR page 1 or show skeletons).
   useEffect(() => {
@@ -211,7 +212,7 @@ export function GalleryFeed({
           setHasMore(snapshot.hasMore);
           shownIdsRef.current = new Set(snapshot.shownIds);
           homeOrderModeRef.current =
-            isHomeMode && userIdRef.current ? "personal" : snapshot.homeOrderMode;
+            isHomeMode && userIdRef.current ? "personal" : "guest";
         } else {
           setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
           setPages(initialItems.length > 0 ? [initialItems] : []);

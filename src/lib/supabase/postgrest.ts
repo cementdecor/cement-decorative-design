@@ -355,7 +355,7 @@ export async function queryPublicImagesPageRest(
   const rawLimit = options.limit ?? 20;
   const safeLimit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 20, 1), 40);
 
-  const normalizedCategory = options.categorySlug?.trim() || null;
+  const normalizedCategory = options.categorySlug?.trim().toLowerCase() || null;
   const search = parseSearchQuery(options.q ?? undefined);
   const isSearch = search.hasInput;
 

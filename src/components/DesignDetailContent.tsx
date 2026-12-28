@@ -544,7 +544,17 @@ export function DesignDetailContent({
     }
   }
 
+  function isPlainLeftClick(e: ReactMouseEvent<HTMLAnchorElement>): boolean {
+    return !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0;
+  }
+
+  function handlePlainNavigateAway(e: ReactMouseEvent<HTMLAnchorElement>) {
+    if (!isPlainLeftClick(e)) return;
+    onNavigateAway?.();
+  }
+
   function handleTagClick(e: ReactMouseEvent<HTMLAnchorElement>, tag: string) {
+    if (!isPlainLeftClick(e)) return;
     if (typeof window !== "undefined" && window.location.pathname === "/") {
       e.preventDefault();
       window.dispatchEvent(new CustomEvent("cdd:search-sync", { detail: tag }));
@@ -560,7 +570,7 @@ export function DesignDetailContent({
   const categoryBadge = design.categorySlug ? (
     <Link
       href={`/category/${design.categorySlug}`}
-      onClick={onNavigateAway}
+      onClick={handlePlainNavigateAway}
       className="inline-flex items-center rounded-full border border-border bg-secondary/70 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground transition hover:bg-accent hover:text-foreground"
     >
       {design.categoryName}
@@ -575,7 +585,7 @@ export function DesignDetailContent({
     <div className="flex shrink-0 items-center gap-1.5">
       <Link
         href={designPath}
-        onClick={onNavigateAway}
+        onClick={handlePlainNavigateAway}
         aria-label="Open standalone design page"
         title="Open standalone page"
         className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition hover:bg-accent hover:text-foreground"
@@ -929,7 +939,7 @@ export function DesignDetailContent({
               <Link
                 href={`/category/${design.categorySlug}`}
                 prefetch={false}
-                onClick={onNavigateAway}
+                onClick={handlePlainNavigateAway}
                 className="text-xs font-medium text-muted-foreground underline underline-offset-4 transition hover:text-foreground"
               >
                 Explore {design.categoryName}

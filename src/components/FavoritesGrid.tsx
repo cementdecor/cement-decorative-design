@@ -35,7 +35,7 @@ function unwrapRelation<T>(value: T | T[] | null | undefined): T | null {
 }
 
 export function FavoritesGrid() {
-  const { user, authLoaded, favoriteIds } = useViewer();
+  const { user, authLoaded, favoriteIds, isFavoritePending } = useViewer();
   const [selectedDesign, setSelectedDesign] = useState<FeedImageItem | null>(
     null,
   );
@@ -63,14 +63,18 @@ export function FavoritesGrid() {
 
     if (!isUserChange) {
       const knownItemIds = new Set(itemsRef.current.map((item) => item.id));
-      let hasUnknownAddedId = false;
+      let hasSettledUnknownAddedId = false;
       for (const id of favoriteIds) {
-        if (!knownItemIds.has(id) && !attemptedFavoriteIdsRef.current.has(id)) {
-          hasUnknownAddedId = true;
+        if (
+          !knownItemIds.has(id) &&
+          !attemptedFavoriteIdsRef.current.has(id) &&
+          !isFavoritePending(id)
+        ) {
+          hasSettledUnknownAddedId = true;
           break;
         }
       }
-      if (!hasUnknownAddedId) {
+      if (!hasSettledUnknownAddedId) {
         return;
       }
     } else {
@@ -78,7 +82,14 @@ export function FavoritesGrid() {
       attemptedFavoriteIdsRef.current = new Set();
     }
 
-    const queriedFavoriteIds = new Set(favoriteIds);
+    // Only mark non-pending IDs as attempted so optimistic favorites that have not
+    // finished writing to Postgres are never permanently suppressed.
+    const queriedSettledFavoriteIds: string[] = [];
+    for (const id of favoriteIds) {
+      if (!isFavoritePending(id)) {
+        queriedSettledFavoriteIds.push(id);
+      }
+    }
     let cancelled = false;
     async function loadFavorites() {
       setLoadingItems(true);
@@ -95,7 +106,7 @@ export function FavoritesGrid() {
 
         if (cancelled) return;
         if (!error && rows) {
-          for (const id of queriedFavoriteIds) {
+          for (const id of queriedSettledFavoriteIds) {
             attemptedFavoriteIdsRef.current.add(id);
           }
           const mapped = (rows as Array<{ image: RawFavoriteImage | RawFavoriteImage[] | null }>)
@@ -143,7 +154,7 @@ export function FavoritesGrid() {
     return () => {
       cancelled = true;
     };
-  }, [authLoaded, userId, favoriteIds]);
+  }, [authLoaded, userId, favoriteIds, isFavoritePending]);
 
   const visibleItems = useMemo(() => {
     if (!authLoaded || !user) return [];

@@ -10,10 +10,15 @@ import kvNextModeTagCache from "@opennextjs/cloudflare/overrides/tag-cache/kv-ne
 const backgroundMemoryQueue = {
   name: memoryQueue.name,
   async send(msg: Parameters<typeof memoryQueue.send>[0]) {
+    let ctx: ExecutionContext | undefined;
+    try {
+      ctx = getCloudflareContext().ctx;
+    } catch {
+      ctx = undefined;
+    }
     const task = memoryQueue.send(msg).catch((err) => {
       console.error("Background revalidation failed:", err);
     });
-    const ctx = getCloudflareContext().ctx;
     if (ctx?.waitUntil) {
       ctx.waitUntil(task);
     } else {
