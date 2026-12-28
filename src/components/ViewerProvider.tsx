@@ -118,15 +118,17 @@ export function ViewerProvider({
 
     const supabase = createClient();
     let active = true;
+    let syncSeq = 0;
+    const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 
-    async function loadUserFavorites(userId: string) {
+    async function loadUserFavorites(userId: string, seq: number) {
       const { data, error } = await supabase
         .from("favorites")
         .select("image_id")
         .eq("user_id", userId)
         .limit(500);
 
-      if (!active || error) return;
+      if (!active || seq !== syncSeq || error) return;
       setFavoriteIds(new Set((data ?? []).map((row) => row.image_id)));
     }
 
@@ -134,6 +136,7 @@ export function ViewerProvider({
       authUser: { id: string; user_metadata?: Record<string, unknown> } | null
     ) {
       if (!active) return;
+      const seq = ++syncSeq;
 
       if (!authUser) {
         setUser(null);
@@ -171,10 +174,10 @@ export function ViewerProvider({
           .select("display_name, role")
           .eq("id", authUser.id)
           .maybeSingle(),
-        loadUserFavorites(authUser.id),
+        loadUserFavorites(authUser.id, seq),
       ]);
 
-      if (!active) return;
+      if (!active || seq !== syncSeq) return;
       const resolvedName = getSanitizedDisplayName(
         profile?.display_name ?? fallbackName
       );
@@ -210,18 +213,25 @@ export function ViewerProvider({
       }
     }
 
-    supabase.auth.getUser().then(({ data }) => {
-      void syncUser(data.user ?? null);
-    });
-
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      void syncUser(session?.user ?? null);
+      const authUser = session?.user ?? null;
+      // Defer Supabase queries outside the auth callback to avoid lock deadlocks.
+      const timer = setTimeout(() => {
+        pendingTimers.delete(timer);
+        if (!active) return;
+        void syncUser(authUser);
+      }, 0);
+      pendingTimers.add(timer);
     });
 
     return () => {
       active = false;
+      for (const timer of pendingTimers) {
+        clearTimeout(timer);
+      }
+      pendingTimers.clear();
       subscription.unsubscribe();
     };
   }, []);

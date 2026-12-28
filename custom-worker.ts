@@ -1,4 +1,5 @@
-// @ts-expect-error `.open-next/worker.js` is generated during `opennextjs-cloudflare build`.
+import { WorkerEntrypoint } from "cloudflare:workers";
+// @ts-ignore `.open-next/worker.js` is generated during `opennextjs-cloudflare build`.
 import openNextHandler from "./.open-next/worker.js";
 import {
   isValidUuid,
@@ -12,6 +13,9 @@ import {
 const SLIDES_CACHE_NAME = "api-cache";
 const SLIDES_CACHE_CONTROL =
   "public, max-age=60, s-maxage=60, stale-while-revalidate=300";
+const PUBLIC_API_BROWSER_CACHE_CONTROL = "public, max-age=0";
+const PUBLIC_API_CDN_CACHE_CONTROL =
+  "public, max-age=60, stale-while-revalidate=300";
 
 const BASE_SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
@@ -33,14 +37,149 @@ function jsonResponse(
   status: number,
   cacheControl: string,
   headOnly = false,
+  cdnCacheControl?: string,
 ): Response {
   const headers = new Headers(BASE_SECURITY_HEADERS);
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("Cache-Control", cacheControl);
+  if (cdnCacheControl) {
+    headers.set("Cloudflare-CDN-Cache-Control", cdnCacheControl);
+  }
   return new Response(headOnly ? null : JSON.stringify(body), {
     status,
     headers,
   });
+}
+
+const SIMILAR_PATH_RE = /^\/api\/images\/([^/]+)\/similar\/?$/;
+
+export class PublicApi extends WorkerEntrypoint<CloudflareEnv> {
+  override async fetch(request: Request): Promise<Response> {
+    const method = request.method.toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      return jsonResponse({ error: "Method not allowed." }, 405, "no-store");
+    }
+
+    const headOnly = method === "HEAD";
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+    const runtimeEnv = getRuntimeEnv(this.env);
+
+    if (pathname === "/api/images" || pathname === "/api/images/") {
+      const limitParam = url.searchParams.get("limit");
+      let parsedLimit = 20;
+      if (limitParam !== null && limitParam.trim() !== "") {
+        const n = Number(limitParam);
+        if (!Number.isInteger(n) || n < 1) {
+          return jsonResponse(
+            { error: "Invalid limit parameter." },
+            400,
+            "no-store",
+            headOnly,
+          );
+        }
+        parsedLimit = n;
+      }
+      const offsetParam = url.searchParams.get("offset");
+      let parsedOffset: number | undefined;
+      if (offsetParam !== null && offsetParam.trim() !== "") {
+        const n = Number(offsetParam);
+        if (!Number.isInteger(n) || n < 0 || n > 10000) {
+          return jsonResponse(
+            { error: "Invalid offset parameter." },
+            400,
+            "no-store",
+            headOnly,
+          );
+        }
+        parsedOffset = n;
+      }
+      const result = await queryPublicImagesPageRest(
+        {
+          limit: parsedLimit,
+          cursor: url.searchParams.get("cursor"),
+          offset: parsedOffset,
+          categorySlug: url.searchParams.get("category"),
+          q: url.searchParams.get("q"),
+        },
+        runtimeEnv,
+      );
+
+      if (!result.ok) {
+        return jsonResponse(
+          { error: result.error },
+          result.status,
+          "no-store",
+          headOnly,
+        );
+      }
+
+      return jsonResponse(
+        {
+          items: result.items,
+          nextCursor: result.nextCursor,
+          hasMore: result.hasMore,
+        },
+        200,
+        result.isSearch ? "no-store" : PUBLIC_API_BROWSER_CACHE_CONTROL,
+        headOnly,
+        result.isSearch ? undefined : PUBLIC_API_CDN_CACHE_CONTROL,
+      );
+    }
+
+    const similarMatch = pathname.match(SIMILAR_PATH_RE);
+    if (similarMatch) {
+      let designId: string;
+      try {
+        designId = decodeURIComponent(similarMatch[1]);
+      } catch {
+        return jsonResponse(
+          { error: "Invalid design ID." },
+          400,
+          "no-store",
+          headOnly,
+        );
+      }
+      const limitParam = url.searchParams.get("limit");
+      let parsedLimit = 16;
+      if (limitParam !== null && limitParam.trim() !== "") {
+        const n = Number(limitParam);
+        if (!Number.isInteger(n) || n < 1) {
+          return jsonResponse(
+            { error: "Invalid limit parameter." },
+            400,
+            "no-store",
+            headOnly,
+          );
+        }
+        parsedLimit = Math.min(20, n);
+      }
+      const result = await queryPublicSimilarDesignsRest(
+        designId,
+        parsedLimit,
+        runtimeEnv,
+      );
+
+      if (!result.ok) {
+        return jsonResponse(
+          { error: result.error },
+          result.status,
+          "no-store",
+          headOnly,
+        );
+      }
+
+      return jsonResponse(
+        { items: result.items, hasMore: result.hasMore },
+        200,
+        PUBLIC_API_BROWSER_CACHE_CONTROL,
+        headOnly,
+        PUBLIC_API_CDN_CACHE_CONTROL,
+      );
+    }
+
+    return jsonResponse({ error: "Not found." }, 404, "no-store", headOnly);
+  }
 }
 
 export default {
@@ -82,69 +221,20 @@ export default {
         );
       }
 
-      if (pathname === "/api/images" || pathname === "/api/images/") {
-        const limitParam = url.searchParams.get("limit");
-        let parsedLimit = 20;
-        if (limitParam !== null && limitParam.trim() !== "") {
-          const n = Number(limitParam);
-          if (!Number.isInteger(n) || n < 1) {
-            return jsonResponse(
-              { error: "Invalid limit parameter." },
-              400,
-              "no-store",
-              headOnly,
-            );
-          }
-          parsedLimit = n;
-        }
-        const offsetParam = url.searchParams.get("offset");
-        let parsedOffset: number | undefined;
-        if (offsetParam !== null && offsetParam.trim() !== "") {
-          const n = Number(offsetParam);
-          if (!Number.isInteger(n) || n < 0 || n > 10000) {
-            return jsonResponse(
-              { error: "Invalid offset parameter." },
-              400,
-              "no-store",
-              headOnly,
-            );
-          }
-          parsedOffset = n;
-        }
-        const result = await queryPublicImagesPageRest(
-          {
-            limit: parsedLimit,
-            cursor: url.searchParams.get("cursor"),
-            offset: parsedOffset,
-            categorySlug: url.searchParams.get("category"),
-            q: url.searchParams.get("q"),
-          },
-          getRuntimeEnv(env),
-        );
-
-        if (!result.ok) {
-          return jsonResponse(
-            { error: result.error },
-            result.status,
-            "no-store",
-            headOnly,
-          );
-        }
-
-        const cacheControl = result.isSearch
-          ? "no-store"
-          : "public, max-age=0, s-maxage=15, stale-while-revalidate=30";
-
-        return jsonResponse(
-          {
-            items: result.items,
-            nextCursor: result.nextCursor,
-            hasMore: result.hasMore,
-          },
-          200,
-          cacheControl,
-          headOnly,
-        );
+      if (
+        pathname === "/api/images" ||
+        pathname === "/api/images/" ||
+        SIMILAR_PATH_RE.test(pathname)
+      ) {
+        // Strip auth/cookie headers so Cloudflare Workers Cache does not force BYPASS.
+        const sanitizedHeaders = new Headers(request.headers);
+        sanitizedHeaders.delete("cookie");
+        sanitizedHeaders.delete("authorization");
+        const sanitizedRequest = new Request(request.url, {
+          method,
+          headers: sanitizedHeaders,
+        });
+        return ctx.exports.PublicApi.fetch(sanitizedRequest);
       }
 
       const slidesMatch = pathname.match(/^\/api\/images\/([^/]+)\/slides\/?$/);
@@ -229,56 +319,6 @@ export default {
           status: 200,
           headers,
         });
-      }
-
-      const similarMatch = pathname.match(/^\/api\/images\/([^/]+)\/similar\/?$/);
-      if (similarMatch) {
-        let designId: string;
-        try {
-          designId = decodeURIComponent(similarMatch[1]);
-        } catch {
-          return jsonResponse(
-            { error: "Invalid design ID." },
-            400,
-            "no-store",
-            headOnly,
-          );
-        }
-        const limitParam = url.searchParams.get("limit");
-        let parsedLimit = 16;
-        if (limitParam !== null && limitParam.trim() !== "") {
-          const n = Number(limitParam);
-          if (!Number.isInteger(n) || n < 1) {
-            return jsonResponse(
-              { error: "Invalid limit parameter." },
-              400,
-              "no-store",
-              headOnly,
-            );
-          }
-          parsedLimit = Math.min(20, n);
-        }
-        const result = await queryPublicSimilarDesignsRest(
-          designId,
-          parsedLimit,
-          getRuntimeEnv(env),
-        );
-
-        if (!result.ok) {
-          return jsonResponse(
-            { error: result.error },
-            result.status,
-            "no-store",
-            headOnly,
-          );
-        }
-
-        return jsonResponse(
-          { items: result.items, hasMore: result.hasMore },
-          200,
-          "no-store",
-          headOnly,
-        );
       }
     }
 

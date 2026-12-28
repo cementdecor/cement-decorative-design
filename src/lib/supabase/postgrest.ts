@@ -96,6 +96,9 @@ const MAX_SIMILAR_LIMIT = 20;
 const IMAGE_SELECT_COLS =
   "id,cloudinary_public_id,width,height,title,description,category_id,tags,created_at,is_featured,design_images(count),categories!images_category_id_fkey(id,name,slug)";
 
+const IMAGE_SELECT_COLS_INNER_CATEGORY =
+  "id,cloudinary_public_id,width,height,title,description,category_id,tags,created_at,is_featured,design_images(count),categories!images_category_id_fkey!inner(id,name,slug)";
+
 export function isValidUuid(value: string): boolean {
   return UUID_REGEX.test(value.trim());
 }
@@ -382,16 +385,16 @@ export async function queryPublicImagesPageRest(
 
   let resolvedCategoryId: string | null = null;
   let allCategories: SearchableCategory[] = [];
-  if (isSearch || (normalizedCategory && normalizedCategory !== "all")) {
+  const hasCategoryFilter = Boolean(
+    normalizedCategory && normalizedCategory !== "all",
+  );
+  const useCategorySlugJoin = !isSearch && hasCategoryFilter;
+
+  if (isSearch) {
     const catParams = new URLSearchParams({
       select: "id,name,slug",
       limit: "100",
     });
-    if (!isSearch && normalizedCategory && normalizedCategory !== "all") {
-      catParams.set("select", "id");
-      catParams.set("slug", `eq.${normalizedCategory}`);
-      catParams.set("limit", "1");
-    }
     const catRes = await fetch(
       `${supabaseUrl}/rest/v1/categories?${catParams.toString()}`,
       { headers: buildRestHeaders(supabaseAnonKey) },
@@ -401,10 +404,8 @@ export async function queryPublicImagesPageRest(
     }
     const cats = (await catRes.json()) as SearchableCategory[];
     allCategories = cats;
-    if (normalizedCategory && normalizedCategory !== "all") {
-      const match = isSearch
-        ? cats.find((cat) => cat.slug === normalizedCategory)
-        : cats[0];
+    if (hasCategoryFilter) {
+      const match = cats.find((cat) => cat.slug === normalizedCategory);
       if (!match) {
         return { ok: true, items: [], nextCursor: null, hasMore: false, isSearch };
       }
@@ -412,10 +413,12 @@ export async function queryPublicImagesPageRest(
     }
   }
 
-  const isCategoryFeed = Boolean(resolvedCategoryId);
+  const isCategoryFeed = Boolean(resolvedCategoryId || useCategorySlugJoin);
 
   const params = new URLSearchParams({
-    select: IMAGE_SELECT_COLS,
+    select: useCategorySlugJoin
+      ? IMAGE_SELECT_COLS_INNER_CATEGORY
+      : IMAGE_SELECT_COLS,
     order:
       isCategoryFeed && !isSearch
         ? "is_featured.desc,created_at.desc,id.desc"
@@ -425,6 +428,8 @@ export async function queryPublicImagesPageRest(
 
   if (resolvedCategoryId) {
     params.set("category_id", `eq.${resolvedCategoryId}`);
+  } else if (useCategorySlugJoin && normalizedCategory) {
+    params.set("categories.slug", `eq.${normalizedCategory}`);
   }
 
   const andGroups: string[] = [];

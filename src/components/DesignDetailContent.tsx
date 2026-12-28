@@ -76,19 +76,11 @@ export function DesignDetailContent({
   const {
     user,
     commentsEnabled: viewerCommentsEnabled,
-    setCommentsEnabled: setViewerCommentsEnabled,
     isFavorited,
     toggleFavorite,
     openAuthModal,
   } = useViewer();
-  const [commentsEnabled, setCommentsEnabled] = useState(
-    () => commentsEnabledProp ?? viewerCommentsEnabled
-  );
-  const fallbackCommentsEnabledRef = useRef(
-    commentsEnabledProp ?? viewerCommentsEnabled
-  );
-  fallbackCommentsEnabledRef.current =
-    commentsEnabledProp ?? viewerCommentsEnabled;
+  const commentsEnabled = commentsEnabledProp ?? viewerCommentsEnabled;
   const favorited = isFavorited(design.id);
 
   const primarySlide = useMemo<DesignSlide | null>(() => {
@@ -226,17 +218,12 @@ export function DesignDetailContent({
     }
   }, [design.id, initialSimilar, initialSimilarHasMore]);
 
-  useEffect(() => {
-    if (mode === "page") {
-      setCommentsEnabled(commentsEnabledProp ?? viewerCommentsEnabled);
-    }
-  }, [mode, commentsEnabledProp, viewerCommentsEnabled]);
-
-  // Fetch public_comments and live site_settings in modal mode when opening a card.
+  // Fetch public_comments in modal mode when opening a card (reuses commentsEnabled from ViewerProvider).
   useEffect(() => {
     if (mode !== "modal") return;
 
     if (
+      !commentsEnabled ||
       !process.env.NEXT_PUBLIC_SUPABASE_URL ||
       !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     ) {
@@ -249,64 +236,49 @@ export function DesignDetailContent({
     setCommentsLoading(true);
     const supabase = createClient();
 
-    Promise.all([
-      supabase
-        .from("site_settings")
-        .select("comments_enabled")
-        .eq("id", 1)
-        .maybeSingle(),
-      supabase
-        .from("public_comments")
-        .select("id, image_id, display_name, body, created_at")
-        .eq("image_id", design.id)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(100),
-    ]).then(([settingsRes, commentsRes]) => {
-      if (!active) return;
+    supabase
+      .from("public_comments")
+      .select("id, image_id, display_name, body, created_at")
+      .eq("image_id", design.id)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(100)
+      .then((commentsRes) => {
+        if (!active) return;
 
-      const liveEnabled =
-        settingsRes.error || !settingsRes.data
-          ? fallbackCommentsEnabledRef.current
-          : settingsRes.data.comments_enabled;
-      setCommentsEnabled(liveEnabled);
-      if (!settingsRes.error && settingsRes.data) {
-        setViewerCommentsEnabled(liveEnabled);
-      }
-
-      if (!liveEnabled || commentsRes.error) {
-        setComments([]);
-      } else {
-        const parsed: PublicComment[] = (commentsRes.data ?? [])
-          .filter(
-            (
-              row
-            ): row is typeof row & {
-              id: string;
-              image_id: string;
-              body: string;
-              created_at: string;
-            } =>
-              Boolean(
-                row.id && row.image_id && row.body !== null && row.created_at
-              )
-          )
-          .map((row) => ({
-            id: row.id,
-            imageId: row.image_id,
-            displayName: getSanitizedDisplayName(row.display_name, "Guest"),
-            body: row.body,
-            createdAt: row.created_at,
-          }));
-        setComments(parsed);
-      }
-      setCommentsLoading(false);
-    });
+        if (commentsRes.error) {
+          setComments([]);
+        } else {
+          const parsed: PublicComment[] = (commentsRes.data ?? [])
+            .filter(
+              (
+                row
+              ): row is typeof row & {
+                id: string;
+                image_id: string;
+                body: string;
+                created_at: string;
+              } =>
+                Boolean(
+                  row.id && row.image_id && row.body !== null && row.created_at
+                )
+            )
+            .map((row) => ({
+              id: row.id,
+              imageId: row.image_id,
+              displayName: getSanitizedDisplayName(row.display_name, "Guest"),
+              body: row.body,
+              createdAt: row.created_at,
+            }));
+          setComments(parsed);
+        }
+        setCommentsLoading(false);
+      });
 
     return () => {
       active = false;
     };
-  }, [design.id, mode, setViewerCommentsEnabled]);
+  }, [design.id, mode, commentsEnabled]);
 
   // Check which comments on this design the signed-in user can delete (RLS-filtered).
   useEffect(() => {
@@ -991,6 +963,7 @@ export function DesignDetailContent({
                     key={item.id}
                     item={item}
                     onSelect={onSelectDesign}
+                    onNavigateAway={onNavigateAway}
                   />
                 ))}
               </div>

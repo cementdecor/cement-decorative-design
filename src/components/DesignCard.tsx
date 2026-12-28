@@ -9,14 +9,18 @@ import type { FeedImageItem } from "@/lib/feed";
 interface DesignCardProps {
   item: FeedImageItem;
   onSelect?: (item: FeedImageItem) => void;
+  onNavigateAway?: () => void;
   hideCategoryLink?: boolean;
+  priority?: boolean;
   onFavoriteToggled?: (item: FeedImageItem, favorited: boolean) => void;
 }
 
 export function DesignCard({
   item,
   onSelect,
+  onNavigateAway,
   hideCategoryLink = false,
+  priority = false,
   onFavoriteToggled,
 }: DesignCardProps) {
   const { isFavorited, toggleFavorite } = useViewer();
@@ -37,6 +41,20 @@ export function DesignCard({
     }
     e.preventDefault();
     onSelect(item);
+  }
+
+  function handleCategoryClick(e: MouseEvent<HTMLAnchorElement>) {
+    if (!onNavigateAway) return;
+    if (
+      e.metaKey ||
+      e.ctrlKey ||
+      e.shiftKey ||
+      e.altKey ||
+      e.button !== 0
+    ) {
+      return;
+    }
+    onNavigateAway();
   }
 
   async function handleHeartClick(e: MouseEvent<HTMLButtonElement>) {
@@ -69,7 +87,7 @@ export function DesignCard({
               }
               width={item.width}
               height={item.height}
-              loading="lazy"
+              loading={priority ? "eager" : "lazy"}
               decoding="async"
               className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
             />
@@ -99,10 +117,10 @@ export function DesignCard({
               : `Save ${displayTitle} to favorites`
           }
           aria-pressed={favorited}
-          className={`absolute top-2.5 right-2.5 z-10 size-9 items-center justify-center rounded-full shadow-2xs transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+          className={`absolute top-2.5 right-2.5 z-10 inline-flex size-9 items-center justify-center rounded-full shadow-2xs transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
             favorited
-              ? "inline-flex bg-card/95 text-destructive opacity-100 ring-1 ring-black/8"
-              : "hidden bg-card/90 text-foreground opacity-0 pointer-events-none backdrop-blur-xs hover:bg-card sm:inline-flex sm:group-hover:pointer-events-auto sm:group-hover:opacity-100 sm:group-focus-within:pointer-events-auto sm:group-focus-within:opacity-100"
+              ? "bg-card/95 text-destructive opacity-100 ring-1 ring-black/8"
+              : "bg-card/90 text-foreground opacity-100 pointer-events-auto backdrop-blur-xs hover:bg-card [@media(hover:hover)]:sm:opacity-0 [@media(hover:hover)]:sm:pointer-events-none [@media(hover:hover)]:sm:group-hover:pointer-events-auto [@media(hover:hover)]:sm:group-hover:opacity-100 [@media(hover:hover)]:sm:group-focus-within:pointer-events-auto [@media(hover:hover)]:sm:group-focus-within:opacity-100"
           }`}
         >
           <Heart className={`size-4 ${favorited ? "fill-current" : ""}`} />
@@ -130,6 +148,7 @@ export function DesignCard({
             <Link
               href={`/category/${item.categorySlug}`}
               prefetch={false}
+              onClick={handleCategoryClick}
               className="transition hover:text-foreground"
             >
               {item.categoryName}

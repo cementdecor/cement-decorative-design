@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CategoryPendingOverlay } from "@/components/CategoryLinkHint";
 
 interface CategoryPill {
   id: string;
@@ -56,10 +58,25 @@ export function CategoryPillsNav({
   categories,
   activeSlug,
 }: CategoryPillsNavProps) {
+  const router = useRouter();
   const navRef = useRef<HTMLElement>(null);
   const activeRef = useRef<HTMLAnchorElement>(null);
+  const prefetchedRef = useRef<Set<string>>(new Set());
+  const [optimisticSlug, setOptimisticSlug] = useState<string | null>(null);
   const [indicator, setIndicator] = useState<IndicatorState | null>(null);
   const [awaitingGlide, setAwaitingGlide] = useState(false);
+
+  const displayedSlug = optimisticSlug ?? activeSlug;
+
+  useEffect(() => {
+    setOptimisticSlug(null);
+  }, [activeSlug]);
+
+  function prefetchCategory(href: string) {
+    if (prefetchedRef.current.has(href)) return;
+    prefetchedRef.current.add(href);
+    router.prefetch(href);
+  }
 
   useIsomorphicLayoutEffect(() => {
     const navEl = navRef.current;
@@ -76,7 +93,7 @@ export function CategoryPillsNav({
     const canAnimateFromPrev =
       !reduceMotion &&
       prev !== null &&
-      prev.activeSlug !== activeSlug &&
+      prev.activeSlug !== displayedSlug &&
       Math.abs(prev.navWidth - navWidth) < 4;
 
     if (canAnimateFromPrev && prev) {
@@ -112,7 +129,7 @@ export function CategoryPillsNav({
         activeLeft: nextLeft,
         activeWidth: nextWidth,
         navWidth,
-        activeSlug,
+        activeSlug: displayedSlug,
       };
 
       return () => {
@@ -147,7 +164,7 @@ export function CategoryPillsNav({
         activeLeft: nextLeft,
         activeWidth: nextWidth,
         navWidth,
-        activeSlug,
+        activeSlug: displayedSlug,
       };
       return () => cancelAnimationFrame(raf);
     }
@@ -157,9 +174,9 @@ export function CategoryPillsNav({
       activeLeft: nextLeft,
       activeWidth: nextWidth,
       navWidth,
-      activeSlug,
+      activeSlug: displayedSlug,
     };
-  }, [activeSlug, categories.length]);
+  }, [displayedSlug, categories.length]);
 
   useEffect(() => {
     const navEl = navRef.current;
@@ -249,16 +266,31 @@ export function CategoryPillsNav({
       </Link>
 
       {categories.map((cat) => {
-        const active = cat.slug === activeSlug;
+        const href = `/category/${cat.slug}`;
+        const active = cat.slug === displayedSlug;
         return (
           <Link
             key={cat.id}
             ref={active ? activeRef : undefined}
-            href={`/category/${cat.slug}`}
+            href={href}
             prefetch={false}
-            onClick={captureCurrentState}
-            aria-current={active ? "page" : undefined}
-            className={`relative z-10 inline-flex h-9 shrink-0 items-center rounded-full border px-4 py-1.5 text-xs font-medium transition-colors duration-200 ${
+            onPointerEnter={() => prefetchCategory(href)}
+            onTouchStart={() => prefetchCategory(href)}
+            onClick={(e) => {
+              captureCurrentState();
+              if (
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey &&
+                !e.altKey &&
+                e.button === 0 &&
+                cat.slug !== displayedSlug
+              ) {
+                setOptimisticSlug(cat.slug);
+              }
+            }}
+            aria-current={cat.slug === activeSlug ? "page" : undefined}
+            className={`relative z-10 inline-flex h-9 shrink-0 items-center overflow-hidden rounded-full border px-4 py-1.5 text-xs font-medium transition-colors duration-200 ${
               active
                 ? indicator
                   ? awaitingGlide
@@ -270,7 +302,8 @@ export function CategoryPillsNav({
                 : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
             }`}
           >
-            {cat.name}
+            <span className="relative z-10">{cat.name}</span>
+            <CategoryPendingOverlay />
           </Link>
         );
       })}

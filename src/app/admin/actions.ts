@@ -19,7 +19,7 @@ import {
   CloudinaryConfigError,
   deleteCloudinaryImage,
 } from "@/lib/cloudinary.server";
-import { CATALOG_CACHE_TAG } from "@/lib/feed";
+import { CATALOG_CACHE_TAG, FEED_CACHE_TAGS } from "@/lib/feed";
 import { verifyAdminAccess } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 import { createClient } from "@/lib/supabase/server";
@@ -96,10 +96,47 @@ async function requireAdminAction(): Promise<
   return { ok: true, supabase, userId: auth.userId };
 }
 
-function revalidateCatalogPaths() {
-  updateTag(CATALOG_CACHE_TAG);
-  revalidatePath("/", "layout");
-  revalidatePath("/sitemap.xml");
+function extractCategorySlug(
+  rel: { slug: string } | Array<{ slug: string }> | null | undefined
+): string | null {
+  if (!rel) return null;
+  const item = Array.isArray(rel) ? rel[0] : rel;
+  return item?.slug?.trim() || null;
+}
+
+async function lookupImageCategorySlug(
+  supabase: SupabaseClient<Database>,
+  imageId: string
+): Promise<string | null> {
+  const { data } = await supabase
+    .from("images")
+    .select("category:categories!images_category_id_fkey(slug)")
+    .eq("id", imageId)
+    .maybeSingle();
+
+  return extractCategorySlug(
+    (data as unknown as {
+      category?: { slug: string } | Array<{ slug: string }> | null;
+    } | null)?.category
+  );
+}
+
+function revalidateCatalogScopes(options: {
+  tags: readonly string[];
+  paths?: ReadonlyArray<string | null | undefined>;
+  layout?: boolean;
+}) {
+  for (const tag of new Set(options.tags)) {
+    updateTag(tag);
+  }
+  if (options.layout) {
+    revalidatePath("/", "layout");
+  }
+  for (const path of new Set(options.paths ?? [])) {
+    if (path) {
+      revalidatePath(path);
+    }
+  }
 }
 
 function isValidDimension(value: unknown): value is number {
@@ -243,7 +280,7 @@ export async function createImageAction(
 
   const { data: category, error: catError } = await guard.supabase
     .from("categories")
-    .select("id")
+    .select("id, slug")
     .eq("id", input.categoryId)
     .maybeSingle();
 
@@ -276,7 +313,15 @@ export async function createImageAction(
     };
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.stats,
+      FEED_CACHE_TAGS.catalogItems,
+      FEED_CACHE_TAGS.feedPages,
+      FEED_CACHE_TAGS.sitemap,
+    ],
+    paths: ["/", category.slug ? `/category/${category.slug}` : null, "/sitemap.xml"],
+  });
   return { ok: true, id: createdId };
 }
 
@@ -315,12 +360,12 @@ export async function updateImageAction(
     await Promise.all([
       guard.supabase
         .from("images")
-        .select("id, category_id")
+        .select("id, category_id, category:categories!images_category_id_fkey(slug)")
         .eq("id", input.id)
         .maybeSingle(),
       guard.supabase
         .from("categories")
-        .select("id")
+        .select("id, slug")
         .eq("id", input.categoryId)
         .maybeSingle(),
     ]);
@@ -355,7 +400,26 @@ export async function updateImageAction(
     };
   }
 
-  revalidateCatalogPaths();
+  const oldCategorySlug = extractCategorySlug(
+    (existing as unknown as {
+      category?: { slug: string } | Array<{ slug: string }> | null;
+    }).category
+  );
+
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.catalogItems,
+      FEED_CACHE_TAGS.feedPages,
+      FEED_CACHE_TAGS.designs,
+      FEED_CACHE_TAGS.beforeAfter,
+    ],
+    paths: [
+      "/",
+      `/design/${input.id}`,
+      oldCategorySlug ? `/category/${oldCategorySlug}` : null,
+      category.slug ? `/category/${category.slug}` : null,
+    ],
+  });
   return { ok: true };
 }
 
@@ -422,7 +486,16 @@ export async function addDesignSlidesAction(
     };
   }
 
-  revalidateCatalogPaths();
+  const catSlug = await lookupImageCategorySlug(guard.supabase, imageId);
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.slides,
+      FEED_CACHE_TAGS.catalogItems,
+      FEED_CACHE_TAGS.feedPages,
+      FEED_CACHE_TAGS.designs,
+    ],
+    paths: ["/", `/design/${imageId}`, catSlug ? `/category/${catSlug}` : null],
+  });
 
   const added: AdminDesignSlide[] = (data ?? []).map((row) => ({
     id: row.id,
@@ -481,7 +554,23 @@ export async function reorderDesignSlidesAction(
     };
   }
 
-  revalidateCatalogPaths();
+  const catSlug = await lookupImageCategorySlug(guard.supabase, imageId);
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.slides,
+      FEED_CACHE_TAGS.catalogItems,
+      FEED_CACHE_TAGS.feedPages,
+      FEED_CACHE_TAGS.designs,
+      FEED_CACHE_TAGS.beforeAfter,
+      FEED_CACHE_TAGS.sitemap,
+    ],
+    paths: [
+      "/",
+      `/design/${imageId}`,
+      catSlug ? `/category/${catSlug}` : null,
+      "/sitemap.xml",
+    ],
+  });
   return { ok: true };
 }
 
@@ -503,6 +592,12 @@ export async function deleteDesignSlideAction(
     return { ok: false, error: "Invalid slide ID." };
   }
 
+  const { data: slideMeta } = await guard.supabase
+    .from("design_images")
+    .select("image_id")
+    .eq("id", slideId)
+    .maybeSingle();
+
   const { data, error } = await guard.supabase.rpc("delete_design_slide", {
     p_slide_id: slideId,
   });
@@ -515,7 +610,26 @@ export async function deleteDesignSlideAction(
   }
 
   const outcome = data[0];
-  revalidateCatalogPaths();
+  const parentImageId = slideMeta?.image_id ?? null;
+  const catSlug = parentImageId
+    ? await lookupImageCategorySlug(guard.supabase, parentImageId)
+    : null;
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.slides,
+      FEED_CACHE_TAGS.catalogItems,
+      FEED_CACHE_TAGS.feedPages,
+      FEED_CACHE_TAGS.designs,
+      FEED_CACHE_TAGS.beforeAfter,
+      FEED_CACHE_TAGS.sitemap,
+    ],
+    paths: [
+      "/",
+      parentImageId ? `/design/${parentImageId}` : null,
+      catSlug ? `/category/${catSlug}` : null,
+      "/sitemap.xml",
+    ],
+  });
 
   let warning: string | undefined;
   if (isStudioCloudinaryPublicId(outcome.deleted_public_id)) {
@@ -563,7 +677,7 @@ export async function deleteImageAction(
       .eq("image_id", imageId),
     guard.supabase
       .from("images")
-      .select("id, cloudinary_public_id")
+      .select("id, cloudinary_public_id, category:categories!images_category_id_fkey(slug)")
       .eq("id", imageId)
       .maybeSingle(),
   ]);
@@ -603,7 +717,31 @@ export async function deleteImageAction(
     return { ok: false, error: "Design not found." };
   }
 
-  revalidateCatalogPaths();
+  const deletedCategorySlug = extractCategorySlug(
+    (existingImage as unknown as {
+      category?: { slug: string } | Array<{ slug: string }> | null;
+    }).category
+  );
+
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.stats,
+      FEED_CACHE_TAGS.popular,
+      FEED_CACHE_TAGS.hero,
+      FEED_CACHE_TAGS.beforeAfter,
+      FEED_CACHE_TAGS.catalogItems,
+      FEED_CACHE_TAGS.feedPages,
+      FEED_CACHE_TAGS.designs,
+      FEED_CACHE_TAGS.slides,
+      FEED_CACHE_TAGS.sitemap,
+    ],
+    paths: [
+      "/",
+      `/design/${imageId}`,
+      deletedCategorySlug ? `/category/${deletedCategorySlug}` : null,
+      "/sitemap.xml",
+    ],
+  });
 
   // 3. Clean up every collected Cloudinary asset after DB delete succeeds.
   const failedAssets: string[] = [];
@@ -701,7 +839,10 @@ export async function saveHeroShowcaseAction(
     };
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogScopes({
+    tags: [FEED_CACHE_TAGS.hero],
+    paths: ["/"],
+  });
   return { ok: true };
 }
 
@@ -761,7 +902,15 @@ export async function createCategoryAction(
     };
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.categories,
+      FEED_CACHE_TAGS.stats,
+      FEED_CACHE_TAGS.sitemap,
+    ],
+    paths: ["/", `/category/${inserted.slug}`, "/sitemap.xml"],
+    layout: true,
+  });
   return { ok: true, id: inserted.id };
 }
 
@@ -815,7 +964,15 @@ export async function deleteCategoryAction(
     return { ok: false, error: "Category not found." };
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogScopes({
+    tags: [
+      FEED_CACHE_TAGS.categories,
+      FEED_CACHE_TAGS.stats,
+      FEED_CACHE_TAGS.sitemap,
+    ],
+    paths: ["/", `/category/${deleted.slug}`, "/sitemap.xml"],
+    layout: true,
+  });
   return { ok: true };
 }
 
@@ -899,7 +1056,10 @@ export async function saveBeforeAfterAction(
     }
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogScopes({
+    tags: [FEED_CACHE_TAGS.beforeAfter],
+    paths: ["/"],
+  });
   return { ok: true };
 }
 
@@ -938,7 +1098,10 @@ export async function clearBeforeAfterAction(): Promise<
     };
   }
 
-  revalidateCatalogPaths();
+  revalidateCatalogScopes({
+    tags: [FEED_CACHE_TAGS.beforeAfter],
+    paths: ["/"],
+  });
 
   if (oldPublicId && isStudioCloudinaryPublicId(oldPublicId)) {
     const stillUsed = await isAssetReferencedAnywhere(
@@ -1051,8 +1214,10 @@ export async function setCommentsEnabledAction(
     };
   }
 
-  updateTag(CATALOG_CACHE_TAG);
-  revalidatePath("/", "layout");
+  revalidateCatalogScopes({
+    tags: [FEED_CACHE_TAGS.settings],
+    layout: true,
+  });
 
   return { ok: true, commentsEnabled: nextEnabled };
 }
@@ -1061,8 +1226,11 @@ export async function refreshPublicCacheAction(): Promise<AdminActionResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
-  revalidateCatalogPaths();
-  revalidatePath("/");
+  revalidateCatalogScopes({
+    tags: [CATALOG_CACHE_TAG, ...Object.values(FEED_CACHE_TAGS)],
+    paths: ["/", "/sitemap.xml"],
+    layout: true,
+  });
   revalidatePath("/category/[slug]", "page");
   revalidatePath("/design/[id]", "page");
 

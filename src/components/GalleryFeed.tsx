@@ -12,6 +12,16 @@ import { normalizeSearchInput } from "@/lib/search";
 const SEARCH_DEBOUNCE_MS = 320;
 const INITIAL_AUTO_LOAD_PAGES = 4;
 const NEXT_AUTO_LOAD_STEP = 2;
+const PERSONAL_FEED_TIMEOUT_MS = 2500;
+
+interface FeedSnapshot {
+  pages: FeedImageItem[][];
+  nextCursor: string | null;
+  hasMore: boolean;
+  autoLoadLimitPages: number;
+  shownIds: Set<string>;
+  homeOrderMode: "guest" | "personal";
+}
 
 interface GalleryFeedProps {
   initialItems: FeedImageItem[];
@@ -78,7 +88,6 @@ export function GalleryFeed({
   const [autoLoadLimitPages, setAutoLoadLimitPages] = useState<number>(
     INITIAL_AUTO_LOAD_PAGES
   );
-  const [waitingForPersonal, setWaitingForPersonal] = useState<boolean>(false);
 
   const [activeQuery, setActiveQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -96,6 +105,8 @@ export function GalleryFeed({
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
   const loadingMoreRef = useRef(false);
+  const pagesRef = useRef<FeedImageItem[][]>(pages);
+  const autoLoadLimitPagesRef = useRef<number>(autoLoadLimitPages);
   const nextCursorRef = useRef<string | null>(initialNextCursor);
   const hasMoreRef = useRef<boolean>(resolvedInitialHasMore);
   const activeQueryRef = useRef("");
@@ -104,19 +115,21 @@ export function GalleryFeed({
   const lastSucceededQueryRef = useRef<string | null>(null);
   const hydratedInitialQueryRef = useRef(false);
   const didMountResetRef = useRef(false);
-  const selectedDesignRef = useRef<FeedImageItem | null>(null);
+  const userIdRef = useRef<string | null>(user?.id ?? null);
+  const preSearchSnapshotRef = useRef<FeedSnapshot | null>(null);
 
   const shownIdsRef = useRef<Set<string>>(
     new Set(initialItems.map((item) => item.id))
   );
   const homeOrderModeRef = useRef<"guest" | "personal">("guest");
-  const personalCheckedUserIdRef = useRef<string | null>(null);
 
+  pagesRef.current = pages;
+  autoLoadLimitPagesRef.current = autoLoadLimitPages;
   nextCursorRef.current = nextCursor;
   hasMoreRef.current = hasMore;
   activeQueryRef.current = activeQuery;
   errorRef.current = error;
-  selectedDesignRef.current = selectedDesign;
+  userIdRef.current = user?.id ?? null;
 
   // Reset if server props update (e.g. navigation between /category/[slug] pages)
   useEffect(() => {
@@ -140,90 +153,15 @@ export function GalleryFeed({
     loadingMoreRef.current = false;
     inFlightQueryRef.current = null;
     lastSucceededQueryRef.current = null;
+    preSearchSnapshotRef.current = null;
     shownIdsRef.current = new Set(initialItems.map((item) => item.id));
     homeOrderModeRef.current = "guest";
   }, [initialItems, initialNextCursor, initialHasMore, categorySlug]);
 
-  // Signed-in Home Feed personal ordering (waits for authLoaded; blocks page 2 until settled).
+  // Apply personalized ordering on the next batch only (never reshuffle SSR page 1 or show skeletons).
   useEffect(() => {
     if (!isHomeMode || !authLoaded) return;
-
-    const currentUserId = user?.id ?? null;
-    if (!currentUserId) {
-      homeOrderModeRef.current = "guest";
-      personalCheckedUserIdRef.current = null;
-      setWaitingForPersonal(false);
-      return;
-    }
-
-    if (personalCheckedUserIdRef.current === currentUserId) return;
-    if (activeQueryRef.current) {
-      personalCheckedUserIdRef.current = currentUserId;
-      return;
-    }
-
-    personalCheckedUserIdRef.current = currentUserId;
-    let cancelled = false;
-    let settled = false;
-    setWaitingForPersonal(true);
-
-    const controller = new AbortController();
-    fetch("/api/images", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: "home",
-        personal: true,
-        exclude: [],
-        limit: DEFAULT_FEED_LIMIT,
-      }),
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json().catch(() => null)) as SimpleFeedBatch | null;
-      })
-      .then((payload) => {
-        if (cancelled) return;
-        settled = true;
-        if (!payload || !Array.isArray(payload.items)) return;
-        const canSwapPage1 =
-          typeof window !== "undefined" &&
-          window.scrollY < 120 &&
-          selectedDesignRef.current === null &&
-          !activeQueryRef.current;
-
-        if (canSwapPage1) {
-          setPages(payload.items.length > 0 ? [payload.items] : []);
-          setHasMore(Boolean(payload.hasMore));
-          setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
-          shownIdsRef.current = new Set(payload.items.map((item) => item.id));
-          homeOrderModeRef.current = "personal";
-        } else {
-          // Leave SSR page 1 untouched so the user never experiences a scroll jump.
-          homeOrderModeRef.current = "guest";
-        }
-      })
-      .catch(() => {
-        if (cancelled) return;
-        settled = true;
-        // Silent fallback to guest order on network errors.
-        homeOrderModeRef.current = "guest";
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setWaitingForPersonal(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-      if (!settled && personalCheckedUserIdRef.current === currentUserId) {
-        personalCheckedUserIdRef.current = null;
-      }
-      setWaitingForPersonal(false);
-    };
+    homeOrderModeRef.current = user?.id ? "personal" : "guest";
   }, [isHomeMode, authLoaded, user?.id]);
 
   const totalLoaded = useMemo(
@@ -263,12 +201,26 @@ export function GalleryFeed({
         setErrorSource(null);
         setActiveQuery("");
         setSearching(false);
-        setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
-        setPages(initialItems.length > 0 ? [initialItems] : []);
-        setNextCursor(initialNextCursor);
-        setHasMore(resolvedInitialHasMore);
-        shownIdsRef.current = new Set(initialItems.map((item) => item.id));
-        homeOrderModeRef.current = "guest";
+
+        const snapshot = preSearchSnapshotRef.current;
+        preSearchSnapshotRef.current = null;
+        if (snapshot) {
+          setAutoLoadLimitPages(snapshot.autoLoadLimitPages);
+          setPages(snapshot.pages);
+          setNextCursor(snapshot.nextCursor);
+          setHasMore(snapshot.hasMore);
+          shownIdsRef.current = new Set(snapshot.shownIds);
+          homeOrderModeRef.current =
+            isHomeMode && userIdRef.current ? "personal" : snapshot.homeOrderMode;
+        } else {
+          setAutoLoadLimitPages(INITIAL_AUTO_LOAD_PAGES);
+          setPages(initialItems.length > 0 ? [initialItems] : []);
+          setNextCursor(initialNextCursor);
+          setHasMore(resolvedInitialHasMore);
+          shownIdsRef.current = new Set(initialItems.map((item) => item.id));
+          homeOrderModeRef.current =
+            isHomeMode && userIdRef.current ? "personal" : "guest";
+        }
         return;
       }
 
@@ -279,6 +231,17 @@ export function GalleryFeed({
         if (lastSucceededQueryRef.current === trimmed && !errorRef.current) {
           return;
         }
+      }
+
+      if (!activeQueryRef.current && preSearchSnapshotRef.current === null) {
+        preSearchSnapshotRef.current = {
+          pages: pagesRef.current,
+          nextCursor: nextCursorRef.current,
+          hasMore: hasMoreRef.current,
+          autoLoadLimitPages: autoLoadLimitPagesRef.current,
+          shownIds: new Set(shownIdsRef.current),
+          homeOrderMode: homeOrderModeRef.current,
+        };
       }
 
       abortRef.current?.abort();
@@ -339,6 +302,7 @@ export function GalleryFeed({
       enableSearchListener,
       initialItems,
       initialNextCursor,
+      isHomeMode,
       resolvedInitialHasMore,
     ]
   );
@@ -408,11 +372,7 @@ export function GalleryFeed({
   const loadMore = useCallback(async () => {
     const isUsingHomePost = isHomeMode && !activeQueryRef.current;
 
-    if (
-      loadingMoreRef.current ||
-      searching ||
-      (isUsingHomePost && waitingForPersonal)
-    ) {
+    if (loadingMoreRef.current || searching) {
       return;
     }
 
@@ -433,17 +393,67 @@ export function GalleryFeed({
 
     try {
       if (isUsingHomePost) {
-        const res = await fetch("/api/images", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "home",
-            personal: homeOrderModeRef.current === "personal",
-            exclude: Array.from(shownIdsRef.current),
-            limit: DEFAULT_FEED_LIMIT,
-          }),
-          signal: controller.signal,
-        });
+        const excludeList = Array.from(shownIdsRef.current);
+        const wantPersonal = Boolean(
+          homeOrderModeRef.current === "personal" && userIdRef.current
+        );
+
+        let res: Response;
+        if (wantPersonal) {
+          const personalController = new AbortController();
+          const onParentAbort = () => personalController.abort();
+          controller.signal.addEventListener("abort", onParentAbort, {
+            once: true,
+          });
+          const timeoutId = setTimeout(
+            () => personalController.abort(),
+            PERSONAL_FEED_TIMEOUT_MS
+          );
+          try {
+            res = await fetch("/api/images", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                mode: "home",
+                personal: true,
+                exclude: excludeList,
+                limit: DEFAULT_FEED_LIMIT,
+              }),
+              signal: personalController.signal,
+            });
+          } catch (personalErr) {
+            if (controller.signal.aborted) {
+              throw personalErr;
+            }
+            // Fall back to guest order if the personalized request times out or fails.
+            res = await fetch("/api/images", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                mode: "home",
+                personal: false,
+                exclude: excludeList,
+                limit: DEFAULT_FEED_LIMIT,
+              }),
+              signal: controller.signal,
+            });
+          } finally {
+            clearTimeout(timeoutId);
+            controller.signal.removeEventListener("abort", onParentAbort);
+          }
+        } else {
+          res = await fetch("/api/images", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "home",
+              personal: false,
+              exclude: excludeList,
+              limit: DEFAULT_FEED_LIMIT,
+            }),
+            signal: controller.signal,
+          });
+        }
 
         const payload = (await res.json().catch(() => null)) as
           | (SimpleFeedBatch & { error?: string })
@@ -511,7 +521,7 @@ export function GalleryFeed({
         setLoadingMore(false);
       }
     }
-  }, [isHomeMode, categorySlug, searching, waitingForPersonal]);
+  }, [isHomeMode, categorySlug, searching]);
 
   const canAutoLoadMore = pages.length < autoLoadLimitPages;
   const showLoadMore =
@@ -519,13 +529,7 @@ export function GalleryFeed({
 
   useEffect(() => {
     const el = sentinelRef.current;
-    if (
-      !el ||
-      !showLoadMore ||
-      error ||
-      !canAutoLoadMore ||
-      (isHomeMode && !activeQuery && waitingForPersonal)
-    ) {
+    if (!el || !showLoadMore || error || !canAutoLoadMore) {
       return;
     }
 
@@ -540,15 +544,7 @@ export function GalleryFeed({
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [
-    showLoadMore,
-    error,
-    canAutoLoadMore,
-    isHomeMode,
-    activeQuery,
-    waitingForPersonal,
-    loadMore,
-  ]);
+  }, [showLoadMore, error, canAutoLoadMore, loadMore]);
 
   function handleManualLoadMore() {
     setAutoLoadLimitPages(pages.length + NEXT_AUTO_LOAD_STEP);
@@ -663,11 +659,14 @@ export function GalleryFeed({
               key={batchIndex}
               className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4"
             >
-              {batch.map((item) => (
+              {batch.map((item, itemIndex) => (
                 <DesignCard
                   key={item.id}
                   item={item}
                   hideCategoryLink={Boolean(categorySlug)}
+                  priority={
+                    !isHomeMode && !activeQuery && batchIndex === 0 && itemIndex < 4
+                  }
                   onSelect={setSelectedDesign}
                 />
               ))}
@@ -705,7 +704,7 @@ export function GalleryFeed({
           {!canAutoLoadMore ? (
             <button
               type="button"
-              disabled={loadingMore || waitingForPersonal}
+              disabled={loadingMore}
               onClick={handleManualLoadMore}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input bg-card px-6 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
             >

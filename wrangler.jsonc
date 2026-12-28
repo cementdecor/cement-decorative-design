@@ -2,6 +2,20 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "designs",
   "main": "custom-worker.ts",
+  "exports": {
+    "default": {
+      "type": "worker",
+      "cache": {
+        "enabled": false
+      }
+    },
+    "PublicApi": {
+      "type": "worker",
+      "cache": {
+        "enabled": true
+      }
+    }
+  },
   "compatibility_date": "2026-12-13",
   "compatibility_flags": [
     "nodejs_compat",

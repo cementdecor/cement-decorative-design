@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Heart } from "lucide-react";
 import { DesignCard } from "@/components/DesignCard";
 import { DetailModal } from "@/components/DetailModal";
@@ -42,16 +42,43 @@ export function FavoritesGrid() {
   const [items, setItems] = useState<FeedImageItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
 
+  const itemsRef = useRef<FeedImageItem[]>(items);
+  itemsRef.current = items;
+  const loadedUserIdRef = useRef<string | null>(null);
+  const attemptedFavoriteIdsRef = useRef<Set<string>>(new Set());
+
   const userId = user?.id ?? null;
 
   useEffect(() => {
     if (!authLoaded || !userId) {
+      loadedUserIdRef.current = null;
+      attemptedFavoriteIdsRef.current = new Set();
       setItems([]);
       setLoadingItems(false);
       return;
     }
 
     const activeUserId: string = userId;
+    const isUserChange = loadedUserIdRef.current !== activeUserId;
+
+    if (!isUserChange) {
+      const knownItemIds = new Set(itemsRef.current.map((item) => item.id));
+      let hasUnknownAddedId = false;
+      for (const id of favoriteIds) {
+        if (!knownItemIds.has(id) && !attemptedFavoriteIdsRef.current.has(id)) {
+          hasUnknownAddedId = true;
+          break;
+        }
+      }
+      if (!hasUnknownAddedId) {
+        return;
+      }
+    } else {
+      loadedUserIdRef.current = activeUserId;
+      attemptedFavoriteIdsRef.current = new Set();
+    }
+
+    const queriedFavoriteIds = new Set(favoriteIds);
     let cancelled = false;
     async function loadFavorites() {
       setLoadingItems(true);
@@ -68,6 +95,9 @@ export function FavoritesGrid() {
 
         if (cancelled) return;
         if (!error && rows) {
+          for (const id of queriedFavoriteIds) {
+            attemptedFavoriteIdsRef.current.add(id);
+          }
           const mapped = (rows as Array<{ image: RawFavoriteImage | RawFavoriteImage[] | null }>)
             .map((row) => unwrapRelation(row.image))
             .filter((img): img is RawFavoriteImage => img !== null)
@@ -97,6 +127,9 @@ export function FavoritesGrid() {
                 slideCount,
               };
             });
+          for (const item of mapped) {
+            attemptedFavoriteIdsRef.current.add(item.id);
+          }
           setItems(mapped);
         }
       } finally {
@@ -110,7 +143,7 @@ export function FavoritesGrid() {
     return () => {
       cancelled = true;
     };
-  }, [authLoaded, userId, favoriteIds.size]);
+  }, [authLoaded, userId, favoriteIds]);
 
   const visibleItems = useMemo(() => {
     if (!authLoaded || !user) return [];

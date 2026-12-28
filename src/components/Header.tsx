@@ -82,6 +82,8 @@ export function Header({ categories }: HeaderProps) {
         new URLSearchParams(window.location.search).get("q"),
       );
       setQuery(urlQuery);
+    } else {
+      setQuery("");
     }
 
     const routeChanged = prevPathnameRef.current !== pathname;
@@ -419,7 +421,13 @@ export function Header({ categories }: HeaderProps) {
                 placeholder="Search — peacock, arch, ceiling…"
                 autoComplete="off"
                 className={`h-10 w-full rounded-full border border-border bg-card pl-9 text-[13px] text-foreground placeholder:text-muted-foreground transition focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring sm:pl-10 sm:text-sm ${
-                  query ? "pr-9 sm:pr-10" : "pr-3.5 sm:pr-4"
+                  !isHome
+                    ? query
+                      ? "pr-[6.75rem] sm:pr-[7.25rem]"
+                      : "pr-[4.75rem] sm:pr-20"
+                    : query
+                      ? "pr-9 sm:pr-10"
+                      : "pr-3.5 sm:pr-4"
                 }`}
               />
               {query && (
@@ -427,9 +435,20 @@ export function Header({ categories }: HeaderProps) {
                   type="button"
                   onClick={() => handleSearchChange("")}
                   aria-label="Clear search"
-                  className="absolute right-2.5 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  className={`absolute inline-flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-accent hover:text-foreground ${
+                    !isHome ? "right-[4.75rem] sm:right-20" : "right-2.5"
+                  }`}
                 >
                   <X className="size-3.5" />
+                </button>
+              )}
+              {!isHome && (
+                <button
+                  type="submit"
+                  aria-label="Search designs"
+                  className="absolute right-1.5 inline-flex h-7 items-center justify-center rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground shadow-2xs transition hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  Search
                 </button>
               )}
             </div>

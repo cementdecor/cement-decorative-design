@@ -31,6 +31,20 @@ export const MAX_HOME_EXCLUDE_IDS = 2000;
 export const MAX_SIMILAR_EXCLUDE_IDS = 500;
 export const SEARCH_FETCH_LIMIT = 100;
 export const CATALOG_CACHE_TAG = "catalog";
+
+export const FEED_CACHE_TAGS = {
+  stats: "catalog-stats",
+  categories: "catalog-categories",
+  popular: "catalog-popular",
+  catalogItems: "catalog-items",
+  hero: "catalog-hero",
+  feedPages: "catalog-feed",
+  slides: "catalog-slides",
+  designs: "catalog-designs",
+  settings: "catalog-settings",
+  beforeAfter: "catalog-before-after",
+  sitemap: "catalog-sitemap",
+} as const;
 const CATALOG_REVALIDATE_SECONDS = 86400;
 const SIMILAR_CATALOG_BATCH_SIZE = 1000;
 const MAX_SIMILAR_CATALOG_ROWS = 5000;
@@ -311,7 +325,7 @@ const fetchCachedSiteStats = unstable_cache(
     };
   },
   ["feed-site-stats"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.stats] }
 );
 
 export const getSiteStats = cache(async (): Promise<SiteStats> => {
@@ -359,7 +373,7 @@ const fetchCachedCategories = unstable_cache(
     }));
   },
   ["feed-categories"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.categories] }
 );
 
 export const getCategories = cache(async (): Promise<FeedCategory[]> => {
@@ -412,7 +426,7 @@ const fetchCachedPopularImageIds = unstable_cache(
       .filter((id): id is string => isValidUuid(id));
   },
   ["feed-popular-image-ids-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.popular] }
 );
 
 export const getPopularImageIds = cache(async (): Promise<string[]> => {
@@ -463,7 +477,7 @@ const fetchCachedCatalogItems = unstable_cache(
     return rows.map(mapImageRowToFeedItem);
   },
   ["feed-catalog-items-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.catalogItems] }
 );
 
 const getCatalogItemsInRequest = cache(async (): Promise<FeedImageItem[]> => {
@@ -480,16 +494,18 @@ const getCatalogItemsInRequest = cache(async (): Promise<FeedImageItem[]> => {
 });
 
 /**
- * Cached guest Home Feed ordering (single deduplicated array):
+ * Guest Home Feed ordering (single deduplicated array), built from already-cached
+ * popular IDs and catalog items without nesting a second `unstable_cache` layer:
  * 1. Top 10 popular (favorites + inquiries, refreshed daily)
  * 2. Featured designs (newest first)
  * 3. Everything else (newest first)
  */
-const fetchCachedHomeFeedOrderedIds = unstable_cache(
-  async (): Promise<string[]> => {
+export const getHomeFeedOrderedIds = cache(async (): Promise<string[]> => {
+  if (!createPublicClient()) return [];
+  try {
     const [popularIds, catalog] = await Promise.all([
-      fetchCachedPopularImageIds().catch(() => [] as string[]),
-      fetchCachedCatalogItems(),
+      getPopularImageIds(),
+      getCatalogItemsInRequest(),
     ]);
 
     const liveIds = new Set(catalog.map((item) => item.id));
@@ -518,15 +534,6 @@ const fetchCachedHomeFeedOrderedIds = unstable_cache(
     }
 
     return ordered;
-  },
-  ["feed-home-ordered-ids-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
-);
-
-export const getHomeFeedOrderedIds = cache(async (): Promise<string[]> => {
-  if (!createPublicClient()) return [];
-  try {
-    return await fetchCachedHomeFeedOrderedIds();
   } catch (error) {
     console.error(
       "Failed to compute Home Feed ordering:",
@@ -737,7 +744,7 @@ const fetchCachedHeroSlotIds = unstable_cache(
     ];
   },
   ["feed-hero-slot-ids-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.hero] }
 );
 
 /**
@@ -960,7 +967,7 @@ const fetchCachedFeedPage = unstable_cache(
     });
   },
   ["feed-page-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.feedPages] }
 );
 
 const getFeedPageCachedInRequest = cache(
@@ -1103,7 +1110,7 @@ const fetchCachedDesignSlides = unstable_cache(
     return slides;
   },
   ["design-slides-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.slides] }
 );
 
 export const getDesignSlides = cache(
@@ -1149,7 +1156,7 @@ const fetchCachedDesignBase = unstable_cache(
     return mapImageRowToFeedItem(data as unknown as RawImageRow);
   },
   ["design-by-id-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.designs] }
 );
 
 export const getDesignById = cache(
@@ -1334,7 +1341,7 @@ const fetchCachedCommentsEnabled = unstable_cache(
     return data?.comments_enabled ?? true;
   },
   ["feed-comments-enabled"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.settings] }
 );
 
 export const getCommentsEnabled = cache(async (): Promise<boolean> => {
@@ -1488,7 +1495,7 @@ const fetchCachedBeforeAfter = unstable_cache(
     };
   },
   ["feed-before-after"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.beforeAfter] }
 );
 
 export const getBeforeAfterShowcase = cache(
@@ -1553,7 +1560,7 @@ const fetchCachedSitemapDesigns = unstable_cache(
     return results;
   },
   ["sitemap-designs"],
-  { revalidate: SITEMAP_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  { revalidate: SITEMAP_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.sitemap] }
 );
 
 export const getSitemapDesigns = cache(
