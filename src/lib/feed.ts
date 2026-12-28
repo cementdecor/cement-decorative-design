@@ -1515,7 +1515,7 @@ export interface SitemapDesignEntry {
 
 const SITEMAP_BATCH_SIZE = 1000;
 const MAX_SITEMAP_DESIGNS = 10000;
-const SITEMAP_REVALIDATE_SECONDS = 300;
+const SITEMAP_REVALIDATE_SECONDS = 86400;
 
 const fetchCachedSitemapDesigns = unstable_cache(
   async (): Promise<SitemapDesignEntry[]> => {

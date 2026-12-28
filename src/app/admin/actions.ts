@@ -1056,3 +1056,15 @@ export async function setCommentsEnabledAction(
 
   return { ok: true, commentsEnabled: nextEnabled };
 }
+
+export async function refreshPublicCacheAction(): Promise<AdminActionResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  revalidateCatalogPaths();
+  revalidatePath("/");
+  revalidatePath("/category/[slug]", "page");
+  revalidatePath("/design/[id]", "page");
+
+  return { ok: true };
+}

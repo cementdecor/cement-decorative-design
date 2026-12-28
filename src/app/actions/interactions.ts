@@ -102,8 +102,6 @@ export async function toggleFavoriteAction(
     }
   }
 
-  revalidatePath("/favorites");
-
   return { ok: true, favorited: shouldFavorite };
 }
 

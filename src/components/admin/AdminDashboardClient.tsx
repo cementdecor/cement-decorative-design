@@ -10,9 +10,11 @@ import {
   Image as ImageIcon,
   Layers,
   MessageSquare,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { refreshPublicCacheAction } from "@/app/admin/actions";
 import { AdminToast, type AdminToastMessage } from "./AdminToast";
 import { BeforeAfterPanel } from "./BeforeAfterPanel";
 import { CategoriesPanel } from "./CategoriesPanel";
@@ -36,6 +38,7 @@ interface AdminDashboardClientProps {
 export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTab>("designs");
+  const [refreshingCache, setRefreshingCache] = useState(false);
   const [toast, setToast] = useState<AdminToastMessage | null>(null);
   const toastSeqRef = useRef(0);
 
@@ -57,6 +60,25 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
     showToast("error", text);
     if (shouldRefresh) {
       router.refresh();
+    }
+  }
+
+  async function handleRefreshPublicSite() {
+    if (refreshingCache) return;
+    setRefreshingCache(true);
+    try {
+      const result = await refreshPublicCacheAction();
+      if (!result.ok) {
+        handleError(result.error);
+        return;
+      }
+      handleSuccess(
+        "Public site cache refreshed. Updates may take up to ~60s to appear globally."
+      );
+    } catch {
+      handleError("Could not refresh public site cache. Please try again.");
+    } finally {
+      setRefreshingCache(false);
     }
   }
 
@@ -125,13 +147,29 @@ export function AdminDashboardClient({ data }: AdminDashboardClientProps) {
           </p>
         </div>
 
-        <Link
-          href="/"
-          className="inline-flex h-10 items-center gap-1.5 rounded-full border border-input bg-card px-4 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent"
-        >
-          <span>View public site</span>
-          <ExternalLink className="size-3.5 text-muted-foreground" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleRefreshPublicSite}
+            disabled={refreshingCache}
+            title="Refresh the public gallery cache so newly uploaded or edited designs show right away"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-65"
+          >
+            <RefreshCw
+              className={`size-3.5 ${refreshingCache ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <span>{refreshingCache ? "Refreshing…" : "Refresh public site"}</span>
+          </button>
+
+          <Link
+            href="/"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-input bg-card px-4 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent"
+          >
+            <span>View public site</span>
+            <ExternalLink className="size-3.5 text-muted-foreground" />
+          </Link>
+        </div>
       </div>
 
       {/* Live Stats Strip */}
