@@ -117,10 +117,10 @@ export function DesignCard({
               : `Save ${displayTitle} to favorites`
           }
           aria-pressed={favorited}
-          className={`absolute top-2.5 right-2.5 z-10 inline-flex size-9 items-center justify-center rounded-full shadow-2xs transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+          className={`absolute top-2.5 right-2.5 z-10 hidden size-9 items-center justify-center rounded-full shadow-2xs transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:sm:inline-flex ${
             favorited
               ? "bg-card/95 text-destructive opacity-100 ring-1 ring-black/8"
-              : "bg-card/90 text-foreground opacity-100 pointer-events-auto backdrop-blur-xs hover:bg-card [@media(hover:hover)]:sm:opacity-0 [@media(hover:hover)]:sm:pointer-events-none [@media(hover:hover)]:sm:group-hover:pointer-events-auto [@media(hover:hover)]:sm:group-hover:opacity-100 [@media(hover:hover)]:sm:group-focus-within:pointer-events-auto [@media(hover:hover)]:sm:group-focus-within:opacity-100"
+              : "pointer-events-none bg-card/90 text-foreground opacity-0 backdrop-blur-xs hover:bg-card group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
           }`}
         >
           <Heart className={`size-4 ${favorited ? "fill-current" : ""}`} />
