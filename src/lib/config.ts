@@ -29,13 +29,13 @@ function sanitizePortraitUrl(value: string | undefined): string {
   return "/assets/artisan-portrait.jpg";
 }
 
-const rawWhatsapp = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "919943555349";
-const whatsappDigits = rawWhatsapp.replace(/\D/g, "") || "919943555349";
+const rawWhatsapp = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "919965315463";
+const whatsappDigits = rawWhatsapp.replace(/\D/g, "") || "919965315463";
 
-const rawPhone = process.env.NEXT_PUBLIC_PHONE_NUMBER || "+91 9943555349";
+const rawPhone = process.env.NEXT_PUBLIC_PHONE_NUMBER || "+91 9965315463";
 const phoneDigits = rawPhone.replace(/\D/g, "") || whatsappDigits;
 
-const artisanName = (process.env.NEXT_PUBLIC_ARTISAN_NAME || "").trim() || "Luffy";
+const artisanName = (process.env.NEXT_PUBLIC_ARTISAN_NAME || "").trim() || "Muthu Kumar V";
 
 export const SITE_CONFIG = {
   studioName: process.env.NEXT_PUBLIC_STUDIO_NAME || "Building Elevation and Ceiling Design",
