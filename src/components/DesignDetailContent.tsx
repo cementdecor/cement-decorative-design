@@ -3,23 +3,21 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  Check,
-  Heart,
-  Link2,
   Loader2,
-  MessageCircle,
   MessageSquare,
   Send,
-  Share2,
   Trash2,
 } from "lucide-react";
 import {
   createCommentAction,
   deleteOwnCommentAction,
-  recordInquiryAction,
 } from "@/app/actions/interactions";
 import { DesignCard } from "@/components/DesignCard";
 import { DesignImageCarousel } from "@/components/DesignImageCarousel";
+import {
+  DesignInquiryCallout,
+  DesignPrimaryActions,
+} from "@/components/DesignPrimaryActions";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { useViewer } from "@/components/ViewerProvider";
 import {
@@ -28,7 +26,6 @@ import {
   safeFeedThumbUrl,
   safeHdUrl,
 } from "@/lib/admin-helpers";
-import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
 import { clearPendingDesignPreview } from "@/lib/design-preview-store";
 import type {
   DesignDetailItem,
@@ -59,12 +56,9 @@ export function DesignDetailContent({
   const {
     user,
     commentsEnabled: viewerCommentsEnabled,
-    isFavorited,
-    toggleFavorite,
     openAuthModal,
   } = useViewer();
   const commentsEnabled = commentsEnabledProp ?? viewerCommentsEnabled;
-  const favorited = isFavorited(design.id);
 
   const primarySlide = useMemo<DesignSlide | null>(() => {
     if ("slides" in design && Array.isArray(design.slides) && design.slides[0]) {
@@ -105,12 +99,6 @@ export function DesignDetailContent({
     clearPendingDesignPreview(design.id);
   }, [design.id]);
 
-  const [shareUrl, setShareUrl] = useState(
-    () => `${SITE_CONFIG.siteUrl.replace(/\/+$/, "")}/design/${design.id}`
-  );
-  const [canWebShare, setCanWebShare] = useState(false);
-  const [copied, setCopied] = useState(false);
-
   const [comments, setComments] = useState<PublicComment[]>(
     () => initialComments ?? []
   );
@@ -142,13 +130,6 @@ export function DesignDetailContent({
   const shownSimilarIdsRef = useRef<Set<string>>(
     new Set((initialSimilar ?? []).map((item) => item.id))
   );
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setShareUrl(`${window.location.origin}/design/${design.id}`);
-      setCanWebShare(typeof navigator.share === "function");
-    }
-  }, [design.id]);
 
   useEffect(() => {
     if (initialComments !== undefined) {
@@ -239,64 +220,6 @@ export function DesignDetailContent({
   const altText =
     design.title || `${design.categoryName} decorative cement design`;
   const designPath = `/design/${design.id}`;
-
-  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
-    `${designTitle} — ${SITE_CONFIG.studioName}\n${shareUrl}`
-  )}`;
-
-  const studioInquiryUrl = getWhatsAppUrl(
-    `Hello ${SITE_CONFIG.artisan.name}, I liked this cement design (${designTitle}) and would like to discuss a project: ${shareUrl}`
-  );
-
-  function handleInquiryClick() {
-    // Fire-and-forget when signed in; never blocks opening WhatsApp.
-    if (user) {
-      void recordInquiryAction(design.id);
-    }
-  }
-
-  async function copyLinkToClipboard() {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(shareUrl);
-      } else {
-        const tempInput = document.createElement("input");
-        tempInput.value = shareUrl;
-        document.body.appendChild(tempInput);
-        tempInput.select();
-        document.execCommand("copy");
-        document.body.removeChild(tempInput);
-      }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard may be blocked in restricted contexts.
-    }
-  }
-
-  async function handleWebShare() {
-    if (canWebShare && typeof navigator.share === "function") {
-      try {
-        await navigator.share({
-          title: `${designTitle} — ${SITE_CONFIG.studioName}`,
-          text:
-            design.description ||
-            `Handcrafted ${design.categoryName.toLowerCase()} by ${SITE_CONFIG.studioName}`,
-          url: shareUrl,
-        });
-        return;
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
-          return;
-        }
-      }
-    }
-    await copyLinkToClipboard();
-  }
-
-  async function handleFavoriteClick() {
-    await toggleFavorite(design.id, designPath);
-  }
 
   async function handleCommentSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -436,89 +359,18 @@ export function DesignDetailContent({
                 </p>
               )}
 
-              {/* Primary Action Bar */}
-              <div className="mt-5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <button
-                  type="button"
-                  onClick={handleFavoriteClick}
-                  aria-pressed={favorited}
-                  className={`inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold whitespace-nowrap transition sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-xs ${
-                    favorited
-                      ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90"
-                      : "border border-input bg-background text-foreground shadow-2xs hover:bg-accent"
-                  }`}
-                >
-                  <Heart
-                    className={`size-3.5 ${
-                      favorited ? "fill-current text-red-400" : ""
-                    }`}
-                  />
-                  <span>{favorited ? "Saved" : "Save"}</span>
-                </button>
-
-                <a
-                  href={whatsappShareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full bg-whatsapp px-2.5 text-[11px] font-medium whitespace-nowrap text-whatsapp-foreground shadow-2xs transition hover:brightness-95 sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-xs"
-                >
-                  <MessageCircle className="size-3.5" />
-                  <span>WhatsApp</span>
-                </a>
-
-                <button
-                  type="button"
-                  onClick={copyLinkToClipboard}
-                  className="inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full border border-input bg-background px-2.5 text-[11px] font-medium whitespace-nowrap text-foreground shadow-2xs transition hover:bg-accent sm:h-9 sm:gap-1.5 sm:px-3.5 sm:text-xs"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="size-3.5 text-whatsapp" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Link2 className="size-3.5" />
-                      <span>Copy link</span>
-                    </>
-                  )}
-                </button>
-
-                {canWebShare && (
-                  <button
-                    type="button"
-                    onClick={handleWebShare}
-                    aria-label="Share design"
-                    title="Share design"
-                    className="inline-flex size-8.5 shrink-0 items-center justify-center rounded-full border border-input bg-background text-foreground shadow-2xs transition hover:bg-accent sm:size-9"
-                  >
-                    <Share2 className="size-3.5" />
-                  </button>
-                )}
-              </div>
+              <DesignPrimaryActions
+                designId={design.id}
+                designTitle={designTitle}
+                designDescription={design.description}
+                categoryName={design.categoryName}
+              />
             </div>
 
-            {/* Studio Commission / Inquiry Callout */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-foreground">
-                  Like this work for your space?
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Send this design to {SITE_CONFIG.artisan.name} on WhatsApp.
-                </p>
-              </div>
-              <a
-                href={studioInquiryUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handleInquiryClick}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent"
-              >
-                <MessageCircle className="size-3.5 text-whatsapp" />
-                <span>Inquire</span>
-              </a>
-            </div>
+            <DesignInquiryCallout
+              designId={design.id}
+              designTitle={designTitle}
+            />
 
             {/* Comments Section */}
             {commentsEnabled && (

@@ -4,6 +4,7 @@ import { preconnect } from "react-dom";
 import { ArrowDown, MessageCircle } from "lucide-react";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import { CategoryCarousel } from "@/components/CategoryCarousel";
+import { DesignPreviewLink } from "@/components/DesignPreviewLink";
 import { GalleryFeed } from "@/components/GalleryFeed";
 import { JsonLd } from "@/components/JsonLd";
 import { isCloudinaryConfigured } from "@/lib/cloudinary";
@@ -170,10 +171,9 @@ export default async function HomePage() {
                 : item.categoryName;
 
               return (
-                <Link
+                <DesignPreviewLink
                   key={item.id}
-                  prefetch={false}
-                  href={`/design/${item.id}`}
+                  item={item}
                   className={`group relative ${aspectClass} w-full overflow-hidden rounded-xl border border-border/70 bg-muted shadow-soft`}
                 >
                   <img
@@ -198,7 +198,7 @@ export default async function HomePage() {
                   >
                     {badgeContent}
                   </span>
-                </Link>
+                </DesignPreviewLink>
               );
             }
 
