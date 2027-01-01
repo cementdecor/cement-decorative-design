@@ -28,7 +28,10 @@ const backgroundMemoryQueue = {
 };
 
 export default defineCloudflareConfig({
-  incrementalCache: withRegionalCache(kvIncrementalCache, { mode: "long-lived" }),
+  incrementalCache: withRegionalCache(kvIncrementalCache, {
+    mode: "long-lived",
+    shouldLazilyUpdateOnCacheHit: false,
+  }),
   tagCache: kvNextModeTagCache,
   queue: backgroundMemoryQueue,
   enableCacheInterception: true,

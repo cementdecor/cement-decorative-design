@@ -48,6 +48,7 @@ export function InstantDesignPreview() {
   const [hdLoaded, setHdLoaded] = useState(false);
   const [hdInstant, setHdInstant] = useState(false);
   const [hdError, setHdError] = useState(false);
+  const [showSimilarSkeleton, setShowSimilarSkeleton] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const previewRef = useRef<HTMLDivElement | null>(null);
   const hdRef = useRef<HTMLImageElement | null>(null);
@@ -69,9 +70,11 @@ export function InstantDesignPreview() {
         setHdLoaded(false);
         setHdInstant(false);
         setHdError(false);
+        setShowSimilarSkeleton(false);
         setStatusMessage("");
       } else {
         initialPathRef.current = null;
+        setShowSimilarSkeleton(false);
         setStatusMessage("");
       }
       setItem(next);
@@ -96,8 +99,13 @@ export function InstantDesignPreview() {
       );
     }, 100);
 
+    const skeletonTimer = window.setTimeout(() => {
+      setShowSimilarSkeleton(true);
+    }, 150);
+
     return () => {
       window.clearTimeout(statusTimer);
+      window.clearTimeout(skeletonTimer);
       window.removeEventListener("resize", updateTop);
       window.removeEventListener("scroll", updateTop);
     };
@@ -414,6 +422,22 @@ export function InstantDesignPreview() {
             </div>
           </div>
         </div>
+
+        {showSimilarSkeleton && (
+          <section aria-hidden="true" className="mt-10">
+            <h2 className="mb-5 font-display text-xl font-semibold text-foreground">
+              More like this
+            </h2>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              {[0, 1, 2, 3].map((n) => (
+                <div
+                  key={n}
+                  className="aspect-[4/5] animate-pulse rounded-xl bg-muted motion-reduce:animate-none"
+                />
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

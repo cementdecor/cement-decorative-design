@@ -192,6 +192,39 @@ export class PublicApi extends WorkerEntrypoint<CloudflareEnv> {
   }
 }
 
+// Public pages only: they render the same HTML for every visitor.
+const CACHEABLE_PAGE_RE =
+  /^\/(?:$|contact$|privacy$|terms$|category\/[a-z0-9-]+$|design\/[0-9a-fA-F-]{36}$)/;
+
+export class CachedPages extends WorkerEntrypoint<CloudflareEnv> {
+  override async fetch(request: Request): Promise<Response> {
+    const res: Response = await openNextHandler.fetch(request, this.env, this.ctx);
+    const headers = new Headers(res.headers);
+    const cacheable =
+      res.status === 200 &&
+      headers.get("x-opennext-cache") !== "STALE" &&
+      !headers.has("set-cookie") &&
+      headers.get("vary")?.trim() !== "*";
+    headers.set(
+      "Cache-Control",
+      cacheable ? "public, max-age=0, must-revalidate" : "no-store",
+    );
+    // max-age (not s-maxage) so stale-while-revalidate works in Workers Cache.
+    headers.set(
+      "Cloudflare-CDN-Cache-Control",
+      cacheable ? "max-age=300, stale-while-revalidate=86400" : "no-store",
+    );
+    const { pathname } = new URL(request.url);
+    const designId = pathname.match(/^\/design\/([^/]+)$/)?.[1]?.toLowerCase();
+    headers.set("Cache-Tag", designId ? `pages,design-${designId}` : "pages");
+    return new Response(res.body, { status: res.status, headers });
+  }
+
+  async purge(tags: string[]): Promise<void> {
+    await this.ctx.cache?.purge({ tags });
+  }
+}
+
 export default {
   async fetch(
     request: Request,
@@ -329,6 +362,37 @@ export default {
           status: 200,
           headers,
         });
+      }
+
+      const onlyRscQuery = [...url.searchParams.keys()].every((k) => k === "_rsc");
+      const cookieHeader = request.headers.get("cookie") ?? "";
+      const isDraftMode =
+        cookieHeader.includes("__prerender_bypass") ||
+        cookieHeader.includes("__next_preview_data");
+
+      if (
+        CACHEABLE_PAGE_RE.test(pathname) &&
+        onlyRscQuery &&
+        !isDraftMode &&
+        !request.headers.has("x-prerender-revalidate") &&
+        !request.headers.has("next-action")
+      ) {
+        const headers = new Headers(request.headers);
+        headers.delete("cookie");
+        headers.delete("authorization");
+        // Collapse client navigation "came from" variants into one cached RSC entry.
+        if (
+          headers.get("rsc") === "1" &&
+          !headers.has("next-router-prefetch") &&
+          !headers.has("next-router-segment-prefetch")
+        ) {
+          headers.delete("next-router-state-tree");
+          headers.delete("next-url");
+          url.search = "?_rsc";
+        }
+        return ctx.exports.CachedPages.fetch(
+          new Request(url, { method, headers, redirect: "manual" }),
+        );
       }
     }
 

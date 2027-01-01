@@ -14,6 +14,12 @@
       "cache": {
         "enabled": true
       }
+    },
+    "CachedPages": {
+      "type": "worker",
+      "cache": {
+        "enabled": true
+      }
     }
   },
   "compatibility_date": "2026-12-13",

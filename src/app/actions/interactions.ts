@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
+import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAX_COMMENT_LENGTH,
@@ -8,6 +9,7 @@ import {
   isValidUuid,
 } from "@/lib/admin-helpers";
 import { CATALOG_CACHE_TAG, type PublicComment } from "@/lib/feed";
+import { purgePages } from "@/lib/purge-pages";
 import { getSanitizedDisplayName } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 import { createClient } from "@/lib/supabase/server";
@@ -177,6 +179,7 @@ export async function createCommentAction(input: {
   const displayName = getSanitizedDisplayName(profile?.display_name, "Guest");
 
   revalidatePath(`/design/${cleanImageId}`);
+  after(() => purgePages([`design-${cleanImageId.toLowerCase()}`]));
   revalidatePath("/admin");
 
   return {
@@ -223,6 +226,7 @@ export async function deleteOwnCommentAction(
   }
 
   revalidatePath(`/design/${deleted.image_id}`);
+  after(() => purgePages([`design-${deleted.image_id.toLowerCase()}`]));
   revalidatePath("/admin");
 
   return { ok: true };

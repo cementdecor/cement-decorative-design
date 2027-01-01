@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
+import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AdminDesignSlide } from "@/components/admin/types";
 import {
@@ -20,6 +21,7 @@ import {
   deleteCloudinaryImage,
 } from "@/lib/cloudinary.server";
 import { CATALOG_CACHE_TAG, FEED_CACHE_TAGS } from "@/lib/feed";
+import { purgePages } from "@/lib/purge-pages";
 import { verifyAdminAccess } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 import { createClient } from "@/lib/supabase/server";
@@ -176,6 +178,7 @@ function revalidateCatalogScopes(options: {
   paths?: ReadonlyArray<string | null | undefined>;
   layout?: boolean;
 }) {
+  after(() => purgePages());
   for (const tag of new Set(options.tags)) {
     updateTag(tag);
   }
@@ -1214,6 +1217,7 @@ export async function deleteCommentAction(
   }
 
   revalidatePath(`/design/${deleted.image_id}`);
+  after(() => purgePages([`design-${deleted.image_id.toLowerCase()}`]));
   return { ok: true };
 }
 
