@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Heart } from "lucide-react";
 import { DesignCard } from "@/components/DesignCard";
-import { DetailModal } from "@/components/DetailModal";
 import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { useViewer } from "@/components/ViewerProvider";
 import { safeFeedThumbUrl } from "@/lib/admin-helpers";
@@ -36,9 +35,6 @@ function unwrapRelation<T>(value: T | T[] | null | undefined): T | null {
 
 export function FavoritesGrid() {
   const { user, authLoaded, favoriteIds, isFavoritePending } = useViewer();
-  const [selectedDesign, setSelectedDesign] = useState<FeedImageItem | null>(
-    null,
-  );
   const [items, setItems] = useState<FeedImageItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
 
@@ -225,11 +221,7 @@ export function FavoritesGrid() {
           <h2 className="sr-only">Saved designs</h2>
           <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
             {visibleItems.map((item) => (
-              <DesignCard
-                key={item.id}
-                item={item}
-                onSelect={setSelectedDesign}
-              />
+              <DesignCard key={item.id} item={item} />
             ))}
           </div>
 
@@ -239,12 +231,6 @@ export function FavoritesGrid() {
           </p>
         </div>
       )}
-
-      <DetailModal
-        design={selectedDesign}
-        onClose={() => setSelectedDesign(null)}
-        onSelectDesign={setSelectedDesign}
-      />
     </>
   );
 }

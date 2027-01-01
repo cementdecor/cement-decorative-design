@@ -127,7 +127,6 @@ export default async function DesignPage({
 
       <DesignDetailContent
         design={design}
-        mode="page"
         commentsEnabled={commentsEnabled}
         initialComments={commentsEnabled ? comments : []}
         initialSimilar={similarBatch?.items ?? []}

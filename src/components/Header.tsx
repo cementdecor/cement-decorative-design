@@ -202,6 +202,7 @@ export function Header({ categories }: HeaderProps) {
   const isHome = pathname === "/";
   const isFavorites = pathname === "/favorites";
   const isContact = pathname === "/contact";
+  const studioNameParts = SITE_CONFIG.studioName.match(/^(.+?)\s+(and\s+.+)$/i);
 
   return (
     <>
@@ -217,11 +218,11 @@ export function Header({ categories }: HeaderProps) {
               onClick={handleLogoToggle}
               aria-expanded={aboutOpen}
               aria-controls="about-overlay"
-              className="flex min-w-0 items-center gap-2 text-left transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:gap-2.5 md:order-1"
+              className="flex min-w-0 items-center gap-1.5 text-left transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring min-[360px]:gap-2 sm:gap-2.5 md:order-1"
               aria-label={`About ${SITE_CONFIG.studioName}`}
               title={`About ${SITE_CONFIG.studioName}`}
             >
-              <span className="flex size-8 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-border/70 sm:size-9">
+              <span className="flex size-7 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-border/70 min-[360px]:size-8 sm:size-9">
                 <img
                   src="/assets/logo.png"
                   alt=""
@@ -231,8 +232,19 @@ export function Header({ categories }: HeaderProps) {
                   className="size-full object-cover"
                 />
               </span>
-              <span className="max-w-[7.25rem] min-[360px]:max-w-[9.5rem] font-display text-xs min-[360px]:text-[0.8125rem] leading-[1.12] font-semibold text-foreground sm:max-w-none sm:text-lg">
-                {SITE_CONFIG.studioName}
+              <span className="font-display text-[10px] min-[360px]:text-[0.8125rem] leading-[1.12] font-semibold text-foreground sm:text-lg">
+                {studioNameParts ? (
+                  <>
+                    <span className="block whitespace-nowrap sm:inline">
+                      {studioNameParts[1]}
+                    </span>{" "}
+                    <span className="block whitespace-nowrap sm:inline">
+                      {studioNameParts[2]}
+                    </span>
+                  </>
+                ) : (
+                  SITE_CONFIG.studioName
+                )}
               </span>
             </button>
 
@@ -256,7 +268,7 @@ export function Header({ categories }: HeaderProps) {
                     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
                   }
                 }}
-                className={`inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
+                className={`inline-flex size-8 min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
                   isHome
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -277,7 +289,7 @@ export function Header({ categories }: HeaderProps) {
                     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
                   }
                 }}
-                className={`inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
+                className={`inline-flex size-8 min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
                   isFavorites
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -297,7 +309,7 @@ export function Header({ categories }: HeaderProps) {
                     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
                   }
                 }}
-                className={`inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
+                className={`inline-flex size-8 min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full px-1.5 text-sm font-medium transition sm:h-9 sm:w-auto sm:min-w-9 sm:px-2 lg:px-3 ${
                   isContact
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -319,7 +331,7 @@ export function Header({ categories }: HeaderProps) {
                     aria-expanded={menuOpen}
                     aria-haspopup="menu"
                     aria-label="Account menu"
-                    className="inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full border border-border bg-card px-0 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:h-9 sm:w-auto sm:px-3.5"
+                    className="inline-flex size-8 min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full border border-border bg-card px-0 text-xs font-medium text-foreground shadow-2xs transition hover:bg-accent sm:h-9 sm:w-auto sm:px-3.5"
                   >
                     <User className="size-4 shrink-0" />
                     <span className="hidden max-w-24 truncate sm:inline">
@@ -387,7 +399,7 @@ export function Header({ categories }: HeaderProps) {
                     if (pathname !== "/login") openAuthModal();
                   }}
                   aria-label="Sign in"
-                  className="ml-0.5 inline-flex size-[34px] min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full bg-primary px-0 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 sm:ml-1.5 sm:h-9 sm:w-auto sm:px-4"
+                  className="ml-0.5 inline-flex size-8 min-[360px]:size-9 items-center justify-center gap-1.5 rounded-full bg-primary px-0 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 sm:ml-1.5 sm:h-9 sm:w-auto sm:px-4"
                 >
                   <User className="size-4 sm:hidden" />
                   <span className="hidden sm:inline">Sign in</span>

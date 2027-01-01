@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, Loader2, SearchX, X } from "lucide-react";
 import { DesignCard } from "@/components/DesignCard";
-import { DetailModal } from "@/components/DetailModal";
 import { useViewer } from "@/components/ViewerProvider";
 import { DEFAULT_FEED_LIMIT, type FeedImageItem, type FeedPage, type SimpleFeedBatch } from "@/lib/feed";
 import { normalizeSearchInput } from "@/lib/search";
@@ -113,9 +112,6 @@ export function GalleryFeed({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorSource, setErrorSource] = useState<"search" | "loadMore" | null>(
-    null
-  );
-  const [selectedDesign, setSelectedDesign] = useState<FeedImageItem | null>(
     null
   );
 
@@ -835,7 +831,6 @@ export function GalleryFeed({
                   priority={
                     !isHomeMode && !activeQuery && batchIndex === 0 && itemIndex < 4
                   }
-                  onSelect={setSelectedDesign}
                 />
               ))}
             </div>
@@ -900,12 +895,6 @@ export function GalleryFeed({
           Showing all {totalLoaded} design{totalLoaded === 1 ? "" : "s"}
         </p>
       )}
-
-      <DetailModal
-        design={selectedDesign}
-        onClose={() => setSelectedDesign(null)}
-        onSelectDesign={setSelectedDesign}
-      />
     </div>
   );
 }

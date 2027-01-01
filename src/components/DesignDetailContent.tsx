@@ -1,17 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Check,
-  ExternalLink,
   Heart,
   Link2,
   Loader2,
@@ -20,7 +12,6 @@ import {
   Send,
   Share2,
   Trash2,
-  X,
 } from "lucide-react";
 import {
   createCommentAction,
@@ -45,33 +36,24 @@ import type {
   PublicComment,
   SimpleFeedBatch,
 } from "@/lib/feed";
-import { getSanitizedDisplayName } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/client";
 
 const SIMILAR_BATCH_LIMIT = 16;
 
 interface DesignDetailContentProps {
   design: FeedImageItem | DesignDetailItem;
-  mode: "modal" | "page";
   commentsEnabled?: boolean;
   initialComments?: PublicComment[];
   initialSimilar?: FeedImageItem[];
   initialSimilarHasMore?: boolean;
-  onSelectDesign?: (item: FeedImageItem) => void;
-  onNavigateAway?: () => void;
-  onClose?: () => void;
 }
 
 export function DesignDetailContent({
   design,
-  mode,
   commentsEnabled: commentsEnabledProp,
   initialComments,
   initialSimilar,
   initialSimilarHasMore = false,
-  onSelectDesign,
-  onNavigateAway,
-  onClose,
 }: DesignDetailContentProps) {
   const {
     user,
@@ -108,46 +90,15 @@ export function DesignDetailContent({
     return primarySlide ? [primarySlide] : [];
   }, [design, primarySlide]);
 
-  const [slides, setSlides] = useState<DesignSlide[]>(ssrSlides);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [prevDesignId, setPrevDesignId] = useState(design.id);
 
-  useEffect(() => {
-    setSlides(ssrSlides);
+  if (prevDesignId !== design.id) {
+    setPrevDesignId(design.id);
     setActiveSlideIndex(0);
-  }, [design.id, ssrSlides]);
-
-  // In modal mode, fetch remaining slides ONLY when the design has multiple photos.
-  useEffect(() => {
-    if (mode !== "modal") return;
-    if ("slides" in design && Array.isArray(design.slides) && design.slides.length > 1) {
-      return;
-    }
-    if ((design.slideCount ?? 1) <= 1) return;
-
-    const controller = new AbortController();
-    let active = true;
-
-    fetch(`/api/images/${design.id}/slides`, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json().catch(() => null)) as {
-          slides?: DesignSlide[];
-        } | null;
-      })
-      .then((payload) => {
-        if (!active || !payload?.slides?.length) return;
-        setSlides(payload.slides);
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [design, mode]);
+    setLightboxOpen(false);
+  }
 
   const [shareUrl, setShareUrl] = useState(
     () => `${SITE_CONFIG.siteUrl.replace(/\/+$/, "")}/design/${design.id}`
@@ -157,9 +108,6 @@ export function DesignDetailContent({
 
   const [comments, setComments] = useState<PublicComment[]>(
     () => initialComments ?? []
-  );
-  const [commentsLoading, setCommentsLoading] = useState(
-    mode === "modal" && initialComments === undefined
   );
   const [deletableCommentIds, setDeletableCommentIds] = useState<Set<string>>(
     () => new Set()
@@ -184,9 +132,6 @@ export function DesignDetailContent({
   const [similarHasMore, setSimilarHasMore] = useState<boolean>(
     initialSimilarHasMore
   );
-  const [similarLoading, setSimilarLoading] = useState(
-    mode === "modal" && initialSimilar === undefined
-  );
   const [similarLoadingMore, setSimilarLoadingMore] = useState(false);
   const [similarError, setSimilarError] = useState<string | null>(null);
   const shownSimilarIdsRef = useRef<Set<string>>(
@@ -203,7 +148,6 @@ export function DesignDetailContent({
   useEffect(() => {
     if (initialComments !== undefined) {
       setComments(initialComments);
-      setCommentsLoading(false);
     }
   }, [design.id, initialComments]);
 
@@ -211,74 +155,11 @@ export function DesignDetailContent({
     if (initialSimilar !== undefined) {
       setSimilarItems(initialSimilar);
       setSimilarHasMore(initialSimilarHasMore);
-      setSimilarLoading(false);
       shownSimilarIdsRef.current = new Set(
         initialSimilar.map((item) => item.id)
       );
     }
   }, [design.id, initialSimilar, initialSimilarHasMore]);
-
-  // Fetch public_comments in modal mode when opening a card (reuses commentsEnabled from ViewerProvider).
-  useEffect(() => {
-    if (mode !== "modal") return;
-
-    if (
-      !commentsEnabled ||
-      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-    ) {
-      setComments([]);
-      setCommentsLoading(false);
-      return;
-    }
-
-    let active = true;
-    setCommentsLoading(true);
-    const supabase = createClient();
-
-    supabase
-      .from("public_comments")
-      .select("id, image_id, display_name, body, created_at")
-      .eq("image_id", design.id)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(100)
-      .then((commentsRes) => {
-        if (!active) return;
-
-        if (commentsRes.error) {
-          setComments([]);
-        } else {
-          const parsed: PublicComment[] = (commentsRes.data ?? [])
-            .filter(
-              (
-                row
-              ): row is typeof row & {
-                id: string;
-                image_id: string;
-                body: string;
-                created_at: string;
-              } =>
-                Boolean(
-                  row.id && row.image_id && row.body !== null && row.created_at
-                )
-            )
-            .map((row) => ({
-              id: row.id,
-              imageId: row.image_id,
-              displayName: getSanitizedDisplayName(row.display_name, "Guest"),
-              body: row.body,
-              createdAt: row.created_at,
-            }));
-          setComments(parsed);
-        }
-        setCommentsLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [design.id, mode, commentsEnabled]);
 
   // Check which comments on this design the signed-in user can delete (RLS-filtered).
   useEffect(() => {
@@ -307,47 +188,6 @@ export function DesignDetailContent({
       active = false;
     };
   }, [design.id, user]);
-
-  // Fetch initial "More like this" in modal mode.
-  useEffect(() => {
-    if (mode !== "modal") return;
-
-    const controller = new AbortController();
-    let active = true;
-    setSimilarLoading(true);
-    setSimilarError(null);
-    setSimilarItems([]);
-    setSimilarHasMore(false);
-    shownSimilarIdsRef.current = new Set();
-
-    fetch(`/api/images/${design.id}/similar`, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) return { items: [] as FeedImageItem[], hasMore: false };
-        return (await res.json()) as Partial<SimpleFeedBatch>;
-      })
-      .then((payload) => {
-        if (!active) return;
-        const items = Array.isArray(payload.items) ? payload.items : [];
-        setSimilarItems(items);
-        setSimilarHasMore(Boolean(payload.hasMore));
-        shownSimilarIdsRef.current = new Set(items.map((item) => item.id));
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        if (active) {
-          setSimilarItems([]);
-          setSimilarHasMore(false);
-        }
-      })
-      .finally(() => {
-        if (active) setSimilarLoading(false);
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [design.id, mode]);
 
   async function handleShowMoreSimilar() {
     if (similarLoadingMore || !similarHasMore) return;
@@ -544,33 +384,9 @@ export function DesignDetailContent({
     }
   }
 
-  function isPlainLeftClick(e: ReactMouseEvent<HTMLAnchorElement>): boolean {
-    return !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0;
-  }
-
-  function handlePlainNavigateAway(e: ReactMouseEvent<HTMLAnchorElement>) {
-    if (!isPlainLeftClick(e)) return;
-    onNavigateAway?.();
-  }
-
-  function handleTagClick(e: ReactMouseEvent<HTMLAnchorElement>, tag: string) {
-    if (!isPlainLeftClick(e)) return;
-    if (typeof window !== "undefined" && window.location.pathname === "/") {
-      e.preventDefault();
-      window.dispatchEvent(new CustomEvent("cdd:search-sync", { detail: tag }));
-      window.dispatchEvent(
-        new CustomEvent("cdd:search-submit", { detail: tag })
-      );
-      onNavigateAway?.();
-      return;
-    }
-    onNavigateAway?.();
-  }
-
   const categoryBadge = design.categorySlug ? (
     <Link
       href={`/category/${design.categorySlug}`}
-      onClick={handlePlainNavigateAway}
       className="inline-flex items-center rounded-full border border-border bg-secondary/70 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground transition hover:bg-accent hover:text-foreground"
     >
       {design.categoryName}
@@ -581,60 +397,13 @@ export function DesignDetailContent({
     </span>
   );
 
-  const modalUtilityControls = mode === "modal" && (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <Link
-        href={designPath}
-        onClick={handlePlainNavigateAway}
-        aria-label="Open standalone design page"
-        title="Open standalone page"
-        className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition hover:bg-accent hover:text-foreground"
-      >
-        <ExternalLink className="size-3.5" />
-      </Link>
-      {onClose && (
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close design details"
-          className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition hover:bg-accent hover:text-foreground"
-        >
-          <X className="size-4" />
-        </button>
-      )}
-    </div>
-  );
-
   return (
-    <div className={mode === "modal" ? undefined : "space-y-12"}>
-      {/* Single Sticky Modal Top Bar */}
-      {mode === "modal" && (
-        <div
-          data-modal-dismiss-zone="true"
-          className="sticky top-0 z-20 border-b border-border bg-card/95 px-4 pt-2 pb-2.5 backdrop-blur-md sm:px-6 sm:py-2.5 lg:py-3"
-        >
-          <div
-            aria-hidden="true"
-            className="mx-auto mb-2 h-1 w-9 rounded-full bg-border sm:hidden"
-          />
-          <div className="flex items-center justify-between gap-3">
-            {categoryBadge}
-            {modalUtilityControls}
-          </div>
-        </div>
-      )}
-
+    <div className="space-y-12">
       {/* Main Split Card */}
-      <div
-        className={
-          mode === "modal"
-            ? "grid lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,1fr)]"
-            : "grid overflow-hidden rounded-2xl border border-border bg-card shadow-soft lg:grid-cols-[minmax(0,1.25fr)_minmax(360px,1fr)]"
-        }
-      >
+      <div className="grid overflow-hidden rounded-2xl border border-border bg-card shadow-soft lg:grid-cols-[minmax(0,1.25fr)_minmax(360px,1fr)]">
         {/* Left: Amazon/Flipkart-style Swipeable Carousel */}
         <DesignImageCarousel
-          slides={slides}
+          slides={ssrSlides}
           activeIndex={activeSlideIndex}
           onActiveIndexChange={setActiveSlideIndex}
           onOpenLightbox={(idx) => {
@@ -643,7 +412,6 @@ export function DesignDetailContent({
           }}
           altText={altText}
           designTitle={designTitle}
-          mode={mode}
         />
 
         {/* Right: Title, Actions & Comments */}
@@ -651,12 +419,9 @@ export function DesignDetailContent({
           {/* Design Details + Actions */}
           <div className="flex-1 space-y-5 p-4 sm:p-6">
             <div>
-              {mode === "page" && <div className="mb-3">{categoryBadge}</div>}
+              <div className="mb-3">{categoryBadge}</div>
 
-              <h1
-                id={mode === "modal" ? "detail-modal-title" : undefined}
-                className="break-words font-display text-2xl leading-tight font-semibold text-foreground sm:text-[1.75rem]"
-              >
+              <h1 className="break-words font-display text-2xl leading-tight font-semibold text-foreground sm:text-[1.75rem]">
                 {design.title || "Untitled design"}
               </h1>
 
@@ -664,22 +429,6 @@ export function DesignDetailContent({
                 <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
                   {design.description}
                 </p>
-              )}
-
-              {design.tags.length > 0 && (
-                <div className="mt-3.5 flex flex-wrap gap-1.5">
-                  {design.tags.map((tag) => (
-                    <Link
-                      key={tag}
-                      href={`/?q=${encodeURIComponent(tag)}`}
-                      prefetch={false}
-                      onClick={(e) => handleTagClick(e, tag)}
-                      className="rounded-full border border-border bg-background px-2.5 py-0.5 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
-                    >
-                      #{tag}
-                    </Link>
-                  ))}
-                </div>
               )}
 
               {/* Primary Action Bar */}
@@ -850,23 +599,12 @@ export function DesignDetailContent({
 
                 {/* Comments List */}
                 <div className="mt-4">
-                  {commentsLoading ? (
-                    <div className="space-y-2.5">
-                      <div className="h-14 animate-pulse rounded-xl bg-muted" />
-                      <div className="h-14 animate-pulse rounded-xl bg-muted" />
-                    </div>
-                  ) : comments.length === 0 ? (
+                  {comments.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-border bg-background px-4 py-5 text-center text-xs text-muted-foreground">
                       No comments yet. Be the first to share your thoughts.
                     </p>
                   ) : (
-                    <ul
-                      className={
-                        mode === "modal"
-                          ? "max-h-72 space-y-2.5 overflow-y-auto pr-1"
-                          : "space-y-2.5"
-                      }
-                    >
+                    <ul className="space-y-2.5">
                       {comments.map((comment) => {
                         const canDelete = deletableCommentIds.has(comment.id);
                         const isDeleting = deletingCommentId === comment.id;
@@ -919,15 +657,8 @@ export function DesignDetailContent({
       </div>
 
       {/* More Like This (explicit "Show more" — never auto-loads) */}
-      {(similarLoading || similarItems.length > 0) && (
-        <section
-          aria-labelledby={`similar-heading-${design.id}`}
-          className={
-            mode === "modal"
-              ? "border-t border-border bg-card px-4 py-6 sm:px-6 sm:py-8"
-              : undefined
-          }
-        >
+      {similarItems.length > 0 && (
+        <section aria-labelledby={`similar-heading-${design.id}`}>
           <div className="mb-5 flex items-baseline justify-between gap-3">
             <h2
               id={`similar-heading-${design.id}`}
@@ -939,7 +670,6 @@ export function DesignDetailContent({
               <Link
                 href={`/category/${design.categorySlug}`}
                 prefetch={false}
-                onClick={handlePlainNavigateAway}
                 className="text-xs font-medium text-muted-foreground underline underline-offset-4 transition hover:text-foreground"
               >
                 Explore {design.categoryName}
@@ -947,71 +677,42 @@ export function DesignDetailContent({
             )}
           </div>
 
-          {similarLoading ? (
-            <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
-              {(
-                [
-                  "aspect-[4/5]",
-                  "aspect-[4/3]",
-                  "aspect-square",
-                  "aspect-[3/4]",
-                ] as const
-              ).map((cls, idx) => (
-                <div key={idx} className="mb-5 break-inside-avoid sm:mb-6">
-                  <div
-                    className={`w-full ${cls} animate-pulse rounded-xl bg-muted`}
-                  />
-                  <div className="mt-2.5 h-3.5 w-2/3 animate-pulse rounded bg-muted" />
-                </div>
-              ))}
+          <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
+            {similarItems.map((item) => (
+              <DesignCard key={item.id} item={item} />
+            ))}
+          </div>
+
+          {similarError && (
+            <p
+              role="alert"
+              className="mt-4 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-2.5 text-center text-xs font-medium text-destructive"
+            >
+              {similarError}
+            </p>
+          )}
+
+          {similarHasMore && (
+            <div className="mt-6 flex justify-center">
+              <button
+                type="button"
+                disabled={similarLoadingMore}
+                onClick={() => void handleShowMoreSimilar()}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input bg-card px-6 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {similarLoadingMore && (
+                  <Loader2 className="size-4 animate-spin" />
+                )}
+                <span>{similarLoadingMore ? "Loading…" : "Show more"}</span>
+              </button>
             </div>
-          ) : (
-            <>
-              <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
-                {similarItems.map((item) => (
-                  <DesignCard
-                    key={item.id}
-                    item={item}
-                    onSelect={onSelectDesign}
-                    onNavigateAway={onNavigateAway}
-                  />
-                ))}
-              </div>
-
-              {similarError && (
-                <p
-                  role="alert"
-                  className="mt-4 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-2.5 text-center text-xs font-medium text-destructive"
-                >
-                  {similarError}
-                </p>
-              )}
-
-              {similarHasMore && (
-                <div className="mt-6 flex justify-center">
-                  <button
-                    type="button"
-                    disabled={similarLoadingMore}
-                    onClick={() => void handleShowMoreSimilar()}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input bg-card px-6 text-sm font-medium text-foreground shadow-2xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
-                  >
-                    {similarLoadingMore && (
-                      <Loader2 className="size-4 animate-spin" />
-                    )}
-                    <span>
-                      {similarLoadingMore ? "Loading…" : "Show more"}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </>
           )}
         </section>
       )}
 
       <ImageLightbox
         open={lightboxOpen}
-        slides={slides}
+        slides={ssrSlides}
         initialIndex={activeSlideIndex}
         onIndexChange={setActiveSlideIndex}
         alt={altText}

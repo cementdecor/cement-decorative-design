@@ -38,7 +38,7 @@ const phoneDigits = rawPhone.replace(/\D/g, "") || whatsappDigits;
 const artisanName = (process.env.NEXT_PUBLIC_ARTISAN_NAME || "").trim() || "Luffy";
 
 export const SITE_CONFIG = {
-  studioName: process.env.NEXT_PUBLIC_STUDIO_NAME || "Cement Decorative Design",
+  studioName: process.env.NEXT_PUBLIC_STUDIO_NAME || "Building Elevation and Ceiling Design",
   tagline: "Decorative cement work, shaped by hand.",
   siteUrl: sanitizeSiteUrl(process.env.NEXT_PUBLIC_SITE_URL),
   credit: "Designed & Developed by Poovarason",

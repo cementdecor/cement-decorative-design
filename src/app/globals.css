@@ -143,3 +143,40 @@ input[type="search"]::-webkit-search-cancel-button {
     display: none;
   }
 }
+
+/* Native top-layer fullscreen image lightbox */
+html:has(dialog.image-lightbox[open]) {
+  scrollbar-gutter: auto;
+}
+
+dialog.image-lightbox {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background-color: #050505;
+  color: #fff;
+  overflow: hidden;
+  outline: none;
+}
+
+dialog.image-lightbox[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+dialog.image-lightbox:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.image-lightbox::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: #050505;
+}

@@ -8,8 +8,6 @@ import type { FeedImageItem } from "@/lib/feed";
 
 interface DesignCardProps {
   item: FeedImageItem;
-  onSelect?: (item: FeedImageItem) => void;
-  onNavigateAway?: () => void;
   hideCategoryLink?: boolean;
   priority?: boolean;
   onFavoriteToggled?: (item: FeedImageItem, favorited: boolean) => void;
@@ -17,8 +15,6 @@ interface DesignCardProps {
 
 export function DesignCard({
   item,
-  onSelect,
-  onNavigateAway,
   hideCategoryLink = false,
   priority = false,
   onFavoriteToggled,
@@ -27,35 +23,6 @@ export function DesignCard({
   const favorited = isFavorited(item.id);
   const displayTitle = item.title || "Untitled design";
   const designHref = `/design/${item.id}`;
-
-  function handleCardClick(e: MouseEvent<HTMLAnchorElement>) {
-    if (!onSelect) return;
-    if (
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey ||
-      e.button !== 0
-    ) {
-      return;
-    }
-    e.preventDefault();
-    onSelect(item);
-  }
-
-  function handleCategoryClick(e: MouseEvent<HTMLAnchorElement>) {
-    if (!onNavigateAway) return;
-    if (
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey ||
-      e.button !== 0
-    ) {
-      return;
-    }
-    onNavigateAway();
-  }
 
   async function handleHeartClick(e: MouseEvent<HTMLButtonElement>) {
     e.preventDefault();
@@ -75,7 +42,6 @@ export function DesignCard({
         <Link
           href={designHref}
           prefetch={false}
-          onClick={handleCardClick}
           className="block h-full w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           aria-label={`View ${displayTitle}`}
         >
@@ -137,7 +103,6 @@ export function DesignCard({
           <Link
             href={designHref}
             prefetch={false}
-            onClick={handleCardClick}
             className="transition hover:text-muted-foreground"
           >
             {displayTitle}
@@ -148,7 +113,6 @@ export function DesignCard({
             <Link
               href={`/category/${item.categorySlug}`}
               prefetch={false}
-              onClick={handleCategoryClick}
               className="transition hover:text-foreground"
             >
               {item.categoryName}
