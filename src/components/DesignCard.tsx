@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import type { MouseEvent } from "react";
-import { Heart, Layers } from "lucide-react";
+import { Heart, Layers, Loader2 } from "lucide-react";
 import { useViewer } from "@/components/ViewerProvider";
+import { setPendingDesignPreview } from "@/lib/design-preview-store";
 import type { FeedImageItem } from "@/lib/feed";
 
 interface DesignCardProps {
@@ -11,6 +12,21 @@ interface DesignCardProps {
   hideCategoryLink?: boolean;
   priority?: boolean;
   onFavoriteToggled?: (item: FeedImageItem, favorited: boolean) => void;
+}
+
+/** Shows a spinner on the tapped card while the design page is loading. */
+function CardPendingOverlay() {
+  const { pending } = useLinkStatus();
+  if (!pending) return null;
+  return (
+    <span
+      role="status"
+      aria-label="Loading design"
+      className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30"
+    >
+      <Loader2 className="size-8 animate-spin text-white" />
+    </span>
+  );
 }
 
 export function DesignCard({
@@ -23,6 +39,19 @@ export function DesignCard({
   const favorited = isFavorited(item.id);
   const displayTitle = item.title || "Untitled design";
   const designHref = `/design/${item.id}`;
+
+  function handleDesignClick(e: MouseEvent<HTMLAnchorElement>) {
+    if (
+      e.metaKey ||
+      e.ctrlKey ||
+      e.shiftKey ||
+      e.altKey ||
+      e.button !== 0
+    ) {
+      return;
+    }
+    setPendingDesignPreview(item);
+  }
 
   async function handleHeartClick(e: MouseEvent<HTMLButtonElement>) {
     e.preventDefault();
@@ -42,6 +71,7 @@ export function DesignCard({
         <Link
           href={designHref}
           prefetch={false}
+          onClick={handleDesignClick}
           className="block h-full w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           aria-label={`View ${displayTitle}`}
         >
@@ -62,6 +92,7 @@ export function DesignCard({
               Preview unavailable
             </div>
           )}
+          <CardPendingOverlay />
         </Link>
 
         {item.slideCount > 1 && (
@@ -103,6 +134,7 @@ export function DesignCard({
           <Link
             href={designHref}
             prefetch={false}
+            onClick={handleDesignClick}
             className="transition hover:text-muted-foreground"
           >
             {displayTitle}

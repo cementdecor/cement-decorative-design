@@ -29,6 +29,7 @@ import {
   safeHdUrl,
 } from "@/lib/admin-helpers";
 import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
+import { clearPendingDesignPreview } from "@/lib/design-preview-store";
 import type {
   DesignDetailItem,
   DesignSlide,
@@ -99,6 +100,10 @@ export function DesignDetailContent({
     setActiveSlideIndex(0);
     setLightboxOpen(false);
   }
+
+  useEffect(() => {
+    clearPendingDesignPreview(design.id);
+  }, [design.id]);
 
   const [shareUrl, setShareUrl] = useState(
     () => `${SITE_CONFIG.siteUrl.replace(/\/+$/, "")}/design/${design.id}`
