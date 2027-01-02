@@ -16,6 +16,7 @@ interface DesignImageCarouselProps {
   activeIndex: number;
   onActiveIndexChange: (index: number) => void;
   onOpenLightbox: (index: number) => void;
+  onPreloadLightbox?: () => void;
   altText: string;
   designTitle: string;
 }
@@ -134,6 +135,7 @@ export function DesignImageCarousel({
   activeIndex,
   onActiveIndexChange,
   onOpenLightbox,
+  onPreloadLightbox,
   altText,
   designTitle,
 }: DesignImageCarouselProps) {
@@ -584,6 +586,7 @@ export function DesignImageCarousel({
       >
         <button
           type="button"
+          onPointerDown={() => onPreloadLightbox?.()}
           onClick={() => onOpenLightbox(0)}
           aria-label={`View ${designTitle} full screen`}
           className="group/stage relative block cursor-zoom-in overflow-hidden rounded-xl bg-muted text-left shadow-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -660,6 +663,7 @@ export function DesignImageCarousel({
               >
                 <button
                   type="button"
+                  onPointerDown={() => onPreloadLightbox?.()}
                   onClick={() => onOpenLightbox(index)}
                   aria-label={`View photo ${index + 1} of ${slides.length} full screen`}
                   className="group/stage relative block h-full w-full cursor-zoom-in touch-manipulation overflow-hidden bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
@@ -687,6 +691,7 @@ export function DesignImageCarousel({
         {/* Zoom hint */}
         <button
           type="button"
+          onPointerDown={() => onPreloadLightbox?.()}
           onClick={() => onOpenLightbox(visualIndexRef.current)}
           aria-label="Open full-screen viewer"
           className="absolute right-2.5 bottom-2.5 z-10 inline-flex size-8 touch-manipulation items-center justify-center rounded-full bg-black/65 text-white opacity-95 shadow-2xs transition hover:bg-black/80"

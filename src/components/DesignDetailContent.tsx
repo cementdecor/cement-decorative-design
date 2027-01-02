@@ -1,7 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Loader2,
   MessageSquare,
@@ -18,8 +19,14 @@ import {
   DesignInquiryCallout,
   DesignPrimaryActions,
 } from "@/components/DesignPrimaryActions";
-import { ImageLightbox } from "@/components/ImageLightbox";
 import { useViewer } from "@/components/ViewerProvider";
+
+const loadImageLightbox = () =>
+  import("@/components/ImageLightbox").then((mod) => ({
+    default: mod.ImageLightbox,
+  }));
+
+const ImageLightbox = dynamic(loadImageLightbox, { ssr: false });
 import {
   MAX_COMMENT_LENGTH,
   formatAdminDate,
@@ -87,7 +94,12 @@ export function DesignDetailContent({
 
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxMounted, setLightboxMounted] = useState(false);
   const [prevDesignId, setPrevDesignId] = useState(design.id);
+
+  const preloadLightbox = useCallback(() => {
+    void loadImageLightbox();
+  }, []);
 
   if (prevDesignId !== design.id) {
     setPrevDesignId(design.id);
@@ -336,8 +348,10 @@ export function DesignDetailContent({
           onActiveIndexChange={setActiveSlideIndex}
           onOpenLightbox={(idx) => {
             setActiveSlideIndex(idx);
+            setLightboxMounted(true);
             setLightboxOpen(true);
           }}
+          onPreloadLightbox={preloadLightbox}
           altText={altText}
           designTitle={designTitle}
         />
@@ -567,15 +581,17 @@ export function DesignDetailContent({
         </section>
       )}
 
-      <ImageLightbox
-        open={lightboxOpen}
-        slides={ssrSlides}
-        initialIndex={activeSlideIndex}
-        onIndexChange={setActiveSlideIndex}
-        alt={altText}
-        title={designTitle}
-        onClose={() => setLightboxOpen(false)}
-      />
+      {lightboxMounted && (
+        <ImageLightbox
+          open={lightboxOpen}
+          slides={ssrSlides}
+          initialIndex={activeSlideIndex}
+          onIndexChange={setActiveSlideIndex}
+          alt={altText}
+          title={designTitle}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
     </div>
   );
 }
