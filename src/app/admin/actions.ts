@@ -369,7 +369,6 @@ export async function createImageAction(
   revalidateCatalogScopes({
     tags: [
       FEED_CACHE_TAGS.stats,
-      FEED_CACHE_TAGS.catalogItems,
       FEED_CACHE_TAGS.feedPages,
       FEED_CACHE_TAGS.sitemap,
     ],
@@ -461,7 +460,6 @@ export async function updateImageAction(
 
   revalidateCatalogScopes({
     tags: [
-      FEED_CACHE_TAGS.catalogItems,
       FEED_CACHE_TAGS.feedPages,
       FEED_CACHE_TAGS.designs,
       FEED_CACHE_TAGS.beforeAfter,
@@ -543,7 +541,6 @@ export async function addDesignSlidesAction(
   revalidateCatalogScopes({
     tags: [
       FEED_CACHE_TAGS.slides,
-      FEED_CACHE_TAGS.catalogItems,
       FEED_CACHE_TAGS.feedPages,
       FEED_CACHE_TAGS.designs,
     ],
@@ -612,7 +609,6 @@ export async function reorderDesignSlidesAction(
   revalidateCatalogScopes({
     tags: [
       FEED_CACHE_TAGS.slides,
-      FEED_CACHE_TAGS.catalogItems,
       FEED_CACHE_TAGS.feedPages,
       FEED_CACHE_TAGS.designs,
       FEED_CACHE_TAGS.beforeAfter,
@@ -672,7 +668,6 @@ export async function deleteDesignSlideAction(
   revalidateCatalogScopes({
     tags: [
       FEED_CACHE_TAGS.slides,
-      FEED_CACHE_TAGS.catalogItems,
       FEED_CACHE_TAGS.feedPages,
       FEED_CACHE_TAGS.designs,
       FEED_CACHE_TAGS.beforeAfter,
@@ -787,7 +782,6 @@ export async function deleteImageAction(
       FEED_CACHE_TAGS.popular,
       FEED_CACHE_TAGS.hero,
       FEED_CACHE_TAGS.beforeAfter,
-      FEED_CACHE_TAGS.catalogItems,
       FEED_CACHE_TAGS.feedPages,
       FEED_CACHE_TAGS.designs,
       FEED_CACHE_TAGS.slides,

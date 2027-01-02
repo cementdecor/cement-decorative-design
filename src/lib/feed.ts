@@ -1,4 +1,3 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import {
@@ -18,7 +17,6 @@ import {
   sortSearchResults,
 } from "@/lib/search";
 import { getSanitizedDisplayName } from "@/lib/supabase/auth";
-import type { Database } from "@/lib/supabase/database.types";
 import { createPublicClient } from "@/lib/supabase/public";
 
 export const DEFAULT_FEED_LIMIT = 20;
@@ -46,8 +44,6 @@ export const FEED_CACHE_TAGS = {
   sitemap: "catalog-sitemap",
 } as const;
 const CATALOG_REVALIDATE_SECONDS = 86400;
-const SIMILAR_CATALOG_BATCH_SIZE = 1000;
-const MAX_SIMILAR_CATALOG_ROWS = 5000;
 
 const ISO_TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -286,6 +282,44 @@ function mapImageRowToFeedItem(row: RawImageRow): FeedImageItem {
   };
 }
 
+interface RpcFeedRow {
+  id: string;
+  cloudinary_public_id: string;
+  width: number;
+  height: number;
+  title: string;
+  description: string;
+  category_id: string;
+  category_name: string;
+  category_slug: string;
+  tags: string[] | null;
+  created_at: string;
+  is_featured: boolean;
+  slide_count: number;
+}
+
+function mapRpcRowToFeedItem(row: RpcFeedRow): FeedImageItem {
+  return {
+    id: row.id,
+    cloudinaryPublicId: row.cloudinary_public_id,
+    thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+    width: row.width,
+    height: row.height,
+    title: row.title,
+    description: row.description,
+    categoryId: row.category_id,
+    categoryName: row.category_name || "Design",
+    categorySlug: row.category_slug || "",
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    createdAt: row.created_at,
+    isFeatured: Boolean(row.is_featured),
+    slideCount:
+      Number.isFinite(row.slide_count) && row.slide_count > 0
+        ? Math.min(10, Math.trunc(row.slide_count))
+        : 1,
+  };
+}
+
 function buildFallbackSlide(item: {
   id: string;
   cloudinaryPublicId: string;
@@ -443,106 +477,6 @@ export const getPopularImageIds = cache(async (): Promise<string[]> => {
   }
 });
 
-const fetchCachedCatalogItems = unstable_cache(
-  async (): Promise<FeedImageItem[]> => {
-    const supabase = createPublicClient();
-    if (!supabase) return [];
-
-    const rows: RawImageRow[] = [];
-
-    for (
-      let offset = 0;
-      offset < MAX_SIMILAR_CATALOG_ROWS;
-      offset += SIMILAR_CATALOG_BATCH_SIZE
-    ) {
-      const { data, error } = await supabase
-        .from("images")
-        .select(IMAGE_WITH_CATEGORY_V2_SELECT)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .range(offset, offset + SIMILAR_CATALOG_BATCH_SIZE - 1);
-
-      if (error) {
-        throw new Error(error.message);
-      }
-
-      const batch = (data ?? []) as unknown as RawImageRow[];
-      rows.push(...batch);
-
-      if (batch.length < SIMILAR_CATALOG_BATCH_SIZE) {
-        break;
-      }
-    }
-
-    return rows.map(mapImageRowToFeedItem);
-  },
-  ["feed-catalog-items-v2"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.catalogItems] }
-);
-
-const getCatalogItemsInRequest = cache(async (): Promise<FeedImageItem[]> => {
-  if (!createPublicClient()) return [];
-  try {
-    return await fetchCachedCatalogItems();
-  } catch (error) {
-    console.error(
-      "Failed to fetch catalog items:",
-      error instanceof Error ? error.message : error
-    );
-    return [];
-  }
-});
-
-/**
- * Guest Home Feed ordering (single deduplicated array), built from already-cached
- * popular IDs and catalog items without nesting a second `unstable_cache` layer:
- * 1. Top 10 popular (favorites + inquiries, refreshed daily)
- * 2. Featured designs (newest first)
- * 3. Everything else (newest first)
- */
-export const getHomeFeedOrderedIds = cache(async (): Promise<string[]> => {
-  if (!createPublicClient()) return [];
-  try {
-    const [popularIds, catalog] = await Promise.all([
-      getPopularImageIds(),
-      getCatalogItemsInRequest(),
-    ]);
-
-    const liveIds = new Set(catalog.map((item) => item.id));
-    const ordered: string[] = [];
-    const placed = new Set<string>();
-
-    for (const id of popularIds) {
-      if (liveIds.has(id) && !placed.has(id)) {
-        placed.add(id);
-        ordered.push(id);
-      }
-    }
-
-    for (const item of catalog) {
-      if (item.isFeatured && !placed.has(item.id)) {
-        placed.add(item.id);
-        ordered.push(item.id);
-      }
-    }
-
-    for (const item of catalog) {
-      if (!placed.has(item.id)) {
-        placed.add(item.id);
-        ordered.push(item.id);
-      }
-    }
-
-    return ordered;
-  } catch (error) {
-    console.error(
-      "Failed to compute Home Feed ordering:",
-      error instanceof Error ? error.message : error
-    );
-    return [];
-  }
-});
-
 function sanitizeExcludeSet(
   excludeIds: readonly string[] | undefined,
   maxItems: number
@@ -561,30 +495,48 @@ function sanitizeExcludeSet(
   return set;
 }
 
-function sliceByOrderedIds(
-  orderedIds: readonly string[],
-  catalogById: ReadonlyMap<string, FeedImageItem>,
-  excludeSet: ReadonlySet<string>,
-  limit: number
-): SimpleFeedBatch {
-  const items: FeedImageItem[] = [];
-  let hasMore = false;
+const fetchCachedGuestHomeFeed = unstable_cache(
+  async (limit: number): Promise<SimpleFeedBatch> => {
+    const supabase = createPublicClient();
+    if (!supabase) return { items: [], hasMore: false };
 
-  for (const id of orderedIds) {
-    if (excludeSet.has(id.toLowerCase())) continue;
-    const item = catalogById.get(id);
-    if (!item) continue;
+    const { data, error } = await supabase.rpc("get_guest_home_feed", {
+      p_exclude: [],
+      p_limit: limit,
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
 
-    if (items.length < limit) {
-      items.push(item);
-    } else {
-      hasMore = true;
-      break;
+    const rows = (data ?? []) as RpcFeedRow[];
+    const hasMore = rows.length > limit;
+    const slice = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      items: slice.map(mapRpcRowToFeedItem),
+      hasMore,
+    };
+  },
+  ["feed-guest-home-v3"],
+  {
+    revalidate: CATALOG_REVALIDATE_SECONDS,
+    tags: [FEED_CACHE_TAGS.feedPages, FEED_CACHE_TAGS.popular],
+  }
+);
+
+const getGuestHomeFeedPage1InRequest = cache(
+  async (limit: number): Promise<SimpleFeedBatch> => {
+    if (!createPublicClient()) return { items: [], hasMore: false };
+    try {
+      return await fetchCachedGuestHomeFeed(limit);
+    } catch (error) {
+      console.error(
+        "Failed to fetch guest home feed:",
+        error instanceof Error ? error.message : error
+      );
+      return { items: [], hasMore: false };
     }
   }
-
-  return { items, hasMore };
-}
+);
 
 export async function getHomeFeedPage(
   options: { excludeIds?: readonly string[]; limit?: number } = {}
@@ -594,144 +546,33 @@ export async function getHomeFeedPage(
     ? Math.min(MAX_FEED_LIMIT, Math.max(1, Math.trunc(requestedLimit)))
     : DEFAULT_FEED_LIMIT;
 
-  if (!createPublicClient()) {
+  const supabase = createPublicClient();
+  if (!supabase) {
     return { items: [], hasMore: false };
   }
 
-  const [orderedIds, catalog] = await Promise.all([
-    getHomeFeedOrderedIds(),
-    getCatalogItemsInRequest(),
-  ]);
-
-  const catalogById = new Map<string, FeedImageItem>();
-  for (const item of catalog) {
-    catalogById.set(item.id, item);
-  }
-
   const excludeSet = sanitizeExcludeSet(options.excludeIds, MAX_HOME_EXCLUDE_IDS);
-  return sliceByOrderedIds(orderedIds, catalogById, excludeSet, limit);
-}
-
-/**
- * Signed-in Home Feed:
- * 1. Tier 1: matches BOTH a preferred category AND at least one preferred tag (Fisher-Yates shuffled)
- * 2. Tier 2: matches EITHER a preferred category OR at least one preferred tag (Fisher-Yates shuffled)
- * 3. Tier 3: remaining designs in cached guest order (popular -> featured -> newest)
- * Filters out already-shown `excludeIds` so multi-batch scrolling stays duplicate-free.
- */
-export async function getPersonalizedHomeFeedPage(
-  userId: string,
-  supabase: SupabaseClient<Database>,
-  options: { excludeIds?: readonly string[]; limit?: number } = {}
-): Promise<SimpleFeedBatch> {
-  const requestedLimit = Number(options.limit ?? DEFAULT_FEED_LIMIT);
-  const limit = Number.isFinite(requestedLimit)
-    ? Math.min(MAX_FEED_LIMIT, Math.max(1, Math.trunc(requestedLimit)))
-    : DEFAULT_FEED_LIMIT;
-
-  if (!isValidUuid(userId)) {
-    return getHomeFeedPage({ excludeIds: options.excludeIds, limit });
+  if (excludeSet.size === 0) {
+    return getGuestHomeFeedPage1InRequest(limit);
   }
 
-  const [favRes, inqRes] = await Promise.all([
-    supabase
-      .from("favorites")
-      .select("image_id, image:images(category_id, tags)")
-      .eq("user_id", userId)
-      .limit(500),
-    supabase
-      .from("inquiries")
-      .select("image_id, image:images(category_id, tags)")
-      .eq("user_id", userId)
-      .limit(500),
-  ]);
+  const { data, error } = await supabase.rpc("get_guest_home_feed", {
+    p_exclude: Array.from(excludeSet),
+    p_limit: limit,
+  });
 
-  type SignalRow = {
-    image_id: string;
-    image:
-      | { category_id: string; tags: string[] | null }
-      | Array<{ category_id: string; tags: string[] | null }>
-      | null;
+  if (error) {
+    console.error("Failed to fetch guest home feed batch:", error.message);
+    return { items: [], hasMore: false };
+  }
+
+  const rows = (data ?? []) as RpcFeedRow[];
+  const hasMore = rows.length > limit;
+  const slice = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    items: slice.map(mapRpcRowToFeedItem),
+    hasMore,
   };
-
-  const signalRows: SignalRow[] = [];
-  if (!favRes.error && Array.isArray(favRes.data)) {
-    signalRows.push(...(favRes.data as unknown as SignalRow[]));
-  }
-  if (!inqRes.error && Array.isArray(inqRes.data)) {
-    signalRows.push(...(inqRes.data as unknown as SignalRow[]));
-  } else if (inqRes.error) {
-    console.error("Failed to fetch user inquiries for feed:", inqRes.error.message);
-  }
-
-  if (signalRows.length === 0) {
-    return getHomeFeedPage({ excludeIds: options.excludeIds, limit });
-  }
-
-  const preferredCategories = new Set<string>();
-  const preferredTags = new Set<string>();
-
-  for (const row of signalRows) {
-    const img = unwrapRelation(row.image);
-    if (!img) continue;
-    if (img.category_id) {
-      preferredCategories.add(img.category_id);
-    }
-    for (const tag of img.tags ?? []) {
-      const cleaned = tag.trim().toLowerCase();
-      if (cleaned) preferredTags.add(cleaned);
-    }
-  }
-
-  if (preferredCategories.size === 0 && preferredTags.size === 0) {
-    return getHomeFeedPage({ excludeIds: options.excludeIds, limit });
-  }
-
-  const [guestOrderedIds, catalog] = await Promise.all([
-    getHomeFeedOrderedIds(),
-    getCatalogItemsInRequest(),
-  ]);
-
-  const catalogById = new Map<string, FeedImageItem>();
-  for (const item of catalog) {
-    catalogById.set(item.id, item);
-  }
-
-  const tier1Ids: string[] = [];
-  const tier2Ids: string[] = [];
-  const placed = new Set<string>();
-
-  for (const item of catalog) {
-    if (placed.has(item.id)) continue;
-    const sameCategory = preferredCategories.has(item.categoryId);
-    const sharedTag =
-      preferredTags.size > 0 && hasOverlappingNormalizedTag(item.tags, preferredTags);
-
-    if (sameCategory && sharedTag) {
-      placed.add(item.id);
-      tier1Ids.push(item.id);
-    } else if (sameCategory || sharedTag) {
-      placed.add(item.id);
-      tier2Ids.push(item.id);
-    }
-  }
-
-  const tier3Ids: string[] = [];
-  for (const id of guestOrderedIds) {
-    if (!placed.has(id)) {
-      placed.add(id);
-      tier3Ids.push(id);
-    }
-  }
-
-  const ordered = [
-    ...fisherYatesShuffle(tier1Ids),
-    ...fisherYatesShuffle(tier2Ids),
-    ...tier3Ids,
-  ];
-
-  const excludeSet = sanitizeExcludeSet(options.excludeIds, MAX_HOME_EXCLUDE_IDS);
-  return sliceByOrderedIds(ordered, catalogById, excludeSet, limit);
 }
 
 const fetchCachedHeroSlotIds = unstable_cache(
@@ -759,6 +600,31 @@ const fetchCachedHeroSlotIds = unstable_cache(
   { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [FEED_CACHE_TAGS.hero] }
 );
 
+const fetchCachedHeroDesignsByIds = unstable_cache(
+  async (sortedIdsKey: string): Promise<FeedImageItem[]> => {
+    const ids = sortedIdsKey ? sortedIdsKey.split(",") : [];
+    if (ids.length === 0) return [];
+    const supabase = createPublicClient();
+    if (!supabase) return [];
+
+    const { data, error } = await supabase
+      .from("images")
+      .select(IMAGE_WITH_CATEGORY_V2_SELECT)
+      .in("id", ids);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return ((data ?? []) as unknown as RawImageRow[]).map(mapImageRowToFeedItem);
+  },
+  ["feed-hero-designs-by-ids-v3"],
+  {
+    revalidate: CATALOG_REVALIDATE_SECONDS,
+    tags: [FEED_CACHE_TAGS.hero, FEED_CACHE_TAGS.designs],
+  }
+);
+
 /**
  * 3-slot Hero Showcase:
  * Uses pinned `site_settings.hero_image_1/2/3_id` and auto-fills any unset slot
@@ -768,16 +634,35 @@ export const getHeroShowcase = cache(async (): Promise<FeedImageItem[]> => {
   if (!createPublicClient()) return [];
 
   try {
-    const [slotIds, orderedIds, catalog] = await Promise.all([
+    const [slotIds, topHomeBatch] = await Promise.all([
       fetchCachedHeroSlotIds().catch(() => [null, null, null] as Array<string | null>),
-      getHomeFeedOrderedIds(),
-      getCatalogItemsInRequest(),
+      getGuestHomeFeedPage1InRequest(DEFAULT_FEED_LIMIT),
     ]);
 
-    const catalogById = new Map<string, FeedImageItem>();
-    for (const item of catalog) {
+    const candidateById = new Map<string, FeedImageItem>();
+    for (const item of topHomeBatch.items) {
       if (item.thumbUrl !== null) {
-        catalogById.set(item.id, item);
+        candidateById.set(item.id, item);
+      }
+    }
+
+    const missingPinnedIds = Array.from(
+      new Set(
+        slotIds.filter(
+          (id): id is string =>
+            Boolean(id && isValidUuid(id) && !candidateById.has(id))
+        )
+      )
+    ).sort();
+
+    if (missingPinnedIds.length > 0) {
+      const pinnedItems = await fetchCachedHeroDesignsByIds(
+        missingPinnedIds.join(",")
+      ).catch(() => [] as FeedImageItem[]);
+      for (const item of pinnedItems) {
+        if (item.thumbUrl !== null) {
+          candidateById.set(item.id, item);
+        }
       }
     }
 
@@ -787,7 +672,7 @@ export const getHeroShowcase = cache(async (): Promise<FeedImageItem[]> => {
     for (let i = 0; i < 3; i += 1) {
       const slotId = slotIds[i];
       if (slotId && !used.has(slotId)) {
-        const match = catalogById.get(slotId);
+        const match = candidateById.get(slotId);
         if (match) {
           resolved[i] = match;
           used.add(match.id);
@@ -797,14 +682,11 @@ export const getHeroShowcase = cache(async (): Promise<FeedImageItem[]> => {
 
     for (let i = 0; i < 3; i += 1) {
       if (resolved[i] !== null) continue;
-      for (const candidateId of orderedIds) {
-        if (used.has(candidateId)) continue;
-        const match = catalogById.get(candidateId);
-        if (match) {
-          resolved[i] = match;
-          used.add(match.id);
-          break;
-        }
+      for (const candidate of topHomeBatch.items) {
+        if (candidate.thumbUrl === null || used.has(candidate.id)) continue;
+        resolved[i] = candidate;
+        used.add(candidate.id);
+        break;
       }
     }
 
@@ -1205,47 +1087,8 @@ export const getDesignById = cache(
   }
 );
 
-function normalizeTagSet(
-  tags: readonly string[] | null | undefined
-): Set<string> {
-  const normalized = new Set<string>();
-  for (const tag of tags ?? []) {
-    const cleaned = tag.trim().toLowerCase();
-    if (cleaned) {
-      normalized.add(cleaned);
-    }
-  }
-  return normalized;
-}
-
-function hasOverlappingNormalizedTag(
-  tags: readonly string[] | null | undefined,
-  targetTags: ReadonlySet<string>
-): boolean {
-  if (targetTags.size === 0 || !tags || tags.length === 0) {
-    return false;
-  }
-
-  for (const tag of tags) {
-    const cleaned = tag.trim().toLowerCase();
-    if (cleaned && targetTags.has(cleaned)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function fisherYatesShuffle<T>(items: T[]): T[] {
-  for (let i = items.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [items[i], items[j]] = [items[j], items[i]];
-  }
-  return items;
-}
-
 /**
- * Model page "More like this" — 3-tier partition over cached catalog:
+ * Model page "More like this" — 3-tier partition ranked in Postgres RPC:
  *   Group 1: sameCategory && hasSharedTag
  *   Group 2: sameCategory || hasSharedTag (not in Group 1)
  *   Group 3: Everything else
@@ -1257,7 +1100,8 @@ export async function getSimilarDesigns(
   options: { limit?: number; excludeIds?: readonly string[] } = {}
 ): Promise<SimpleFeedBatch | null> {
   if (!isValidUuid(imageId)) return null;
-  if (!createPublicClient()) return { items: [], hasMore: false };
+  const supabase = createPublicClient();
+  if (!supabase) return { items: [], hasMore: false };
 
   const normalizedId = imageId.trim().toLowerCase();
   const requested = Number(options.limit ?? DEFAULT_SIMILAR_LIMIT);
@@ -1269,61 +1113,29 @@ export async function getSimilarDesigns(
     options.excludeIds,
     MAX_SIMILAR_EXCLUDE_IDS
   );
-  excludeSet.add(normalizedId);
 
   try {
-    const catalog = await getCatalogItemsInRequest();
-    const targetItem = catalog.find(
-      (item) => item.id.toLowerCase() === normalizedId
-    );
+    const { data, error } = await supabase.rpc("get_similar_designs", {
+      p_image_id: normalizedId,
+      p_exclude: Array.from(excludeSet),
+      p_limit: boundedLimit,
+    });
 
-    let targetCategoryId: string;
-    let targetTagSet: Set<string>;
-
-    if (targetItem) {
-      targetCategoryId = targetItem.categoryId;
-      targetTagSet = normalizeTagSet(targetItem.tags);
-    } else if (catalog.length < MAX_SIMILAR_CATALOG_ROWS) {
-      return null;
-    } else {
-      const fallbackTarget = await fetchCachedDesignBase(normalizedId);
-      if (!fallbackTarget) {
-        return null;
-      }
-      targetCategoryId = fallbackTarget.categoryId;
-      targetTagSet = normalizeTagSet(fallbackTarget.tags);
+    if (error) {
+      throw new Error(error.message);
     }
 
-    const group1: FeedImageItem[] = [];
-    const group2: FeedImageItem[] = [];
-    const group3: FeedImageItem[] = [];
-
-    for (const item of catalog) {
-      if (excludeSet.has(item.id.toLowerCase())) {
-        continue;
-      }
-
-      const sameCategory = item.categoryId === targetCategoryId;
-      const sharedTag = hasOverlappingNormalizedTag(item.tags, targetTagSet);
-
-      if (sameCategory && sharedTag) {
-        group1.push(item);
-      } else if (sameCategory || sharedTag) {
-        group2.push(item);
-      } else {
-        group3.push(item);
-      }
+    const rows = (data ?? []) as RpcFeedRow[];
+    if (rows.length === 0) {
+      const target = await fetchCachedDesignBase(normalizedId);
+      if (!target) return null;
+      return { items: [], hasMore: false };
     }
 
-    const combined = [
-      ...fisherYatesShuffle(group1),
-      ...fisherYatesShuffle(group2),
-      ...fisherYatesShuffle(group3),
-    ];
-
-    const hasMore = combined.length > boundedLimit;
+    const hasMore = rows.length > boundedLimit;
+    const slice = hasMore ? rows.slice(0, boundedLimit) : rows;
     return {
-      items: combined.slice(0, boundedLimit),
+      items: slice.map(mapRpcRowToFeedItem),
       hasMore,
     };
   } catch (error) {

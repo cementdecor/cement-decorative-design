@@ -89,7 +89,6 @@ const ISO_TIMESTAMP_REGEX =
 const CLOUD_NAME_PATTERN = /^[a-z0-9_-]+$/i;
 
 const SEARCH_FETCH_LIMIT = 100;
-const SIMILAR_FETCH_LIMIT = 200;
 const DEFAULT_SIMILAR_LIMIT = 16;
 const MAX_SIMILAR_LIMIT = 20;
 
@@ -261,40 +260,43 @@ function mapRawRow(row: RawImageRow, cloudName: string): PublicFeedDesignItem {
   };
 }
 
-function normalizeTagSet(
-  tags: readonly string[] | null | undefined,
-): Set<string> {
-  const normalized = new Set<string>();
-  if (!Array.isArray(tags)) return normalized;
-  for (const tag of tags) {
-    if (typeof tag !== "string") continue;
-    const cleaned = tag.trim().toLowerCase();
-    if (cleaned) normalized.add(cleaned);
-  }
-  return normalized;
+interface RawRpcFeedRow {
+  id: string;
+  cloudinary_public_id: string;
+  width: number;
+  height: number;
+  title: string;
+  description: string | null;
+  category_id: string;
+  category_name: string | null;
+  category_slug: string | null;
+  tags: string[] | null;
+  created_at: string;
+  is_featured: boolean | null;
+  slide_count: number | null;
 }
 
-function hasOverlappingNormalizedTag(
-  tags: readonly string[] | null | undefined,
-  targetTags: ReadonlySet<string>,
-): boolean {
-  if (targetTags.size === 0 || !Array.isArray(tags) || tags.length === 0) {
-    return false;
-  }
-  for (const tag of tags) {
-    if (typeof tag !== "string") continue;
-    const cleaned = tag.trim().toLowerCase();
-    if (cleaned && targetTags.has(cleaned)) return true;
-  }
-  return false;
-}
-
-function fisherYatesShuffle<T>(items: T[]): T[] {
-  for (let i = items.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [items[i], items[j]] = [items[j], items[i]];
-  }
-  return items;
+function mapRpcRow(row: RawRpcFeedRow, cloudName: string): PublicFeedDesignItem {
+  const rawCount = Number(row.slide_count ?? 1);
+  return {
+    id: row.id,
+    cloudinaryPublicId: row.cloudinary_public_id,
+    thumbUrl: buildThumbUrl(row.cloudinary_public_id, cloudName),
+    width: row.width,
+    height: row.height,
+    title: row.title,
+    description: row.description ?? "",
+    categoryId: row.category_id,
+    categoryName: row.category_name || "Design",
+    categorySlug: row.category_slug || "",
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    createdAt: row.created_at,
+    isFeatured: Boolean(row.is_featured),
+    slideCount:
+      Number.isFinite(rawCount) && rawCount > 0
+        ? Math.min(10, Math.trunc(rawCount))
+        : 1,
+  };
 }
 
 export async function pingDatabaseRest(
@@ -635,6 +637,7 @@ export async function queryPublicSimilarDesignsRest(
   imageId: string,
   limit = DEFAULT_SIMILAR_LIMIT,
   runtimeEnv?: PostgrestRuntimeEnv,
+  excludeIds: readonly string[] = [],
 ): Promise<
   | { ok: true; items: PublicFeedDesignItem[]; hasMore: boolean }
   | { ok: false; status: number; error: string }
@@ -655,96 +658,72 @@ export async function queryPublicSimilarDesignsRest(
     ? Math.min(MAX_SIMILAR_LIMIT, Math.max(1, Math.trunc(requestedLimit)))
     : DEFAULT_SIMILAR_LIMIT;
 
+  const cleanExclude: string[] = [];
+  for (const raw of excludeIds) {
+    if (isValidUuid(raw)) {
+      cleanExclude.push(raw.trim().toLowerCase());
+      if (cleanExclude.length >= 500) break;
+    }
+  }
+
   const headers = buildRestHeaders(supabaseAnonKey);
-  const targetParams = new URLSearchParams({
-    select: "id,category_id,tags",
-    id: `eq.${normalizedId}`,
-    limit: "1",
-  });
-  const candParams = new URLSearchParams({
-    select: IMAGE_SELECT_COLS,
-    id: `neq.${normalizedId}`,
-    order: "created_at.desc,id.desc",
-    limit: String(SIMILAR_FETCH_LIMIT),
-  });
 
   try {
-    // Run target lookup and bounded candidate fetch in parallel (1 RTT total).
-    const [targetRes, candRes] = await Promise.all([
-      fetch(`${supabaseUrl}/rest/v1/images?${targetParams.toString()}`, {
-        headers,
-      }),
-      fetch(`${supabaseUrl}/rest/v1/images?${candParams.toString()}`, {
-        headers,
-      }),
-    ]);
+    const rpcRes = await fetch(
+      `${supabaseUrl}/rest/v1/rpc/get_similar_designs`,
+      {
+        method: "POST",
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          p_image_id: normalizedId,
+          p_exclude: cleanExclude,
+          p_limit: safeLimit,
+        }),
+      },
+    );
 
-    if (!targetRes.ok) {
-      await safeCancelBody(targetRes);
-      await safeCancelBody(candRes);
+    if (!rpcRes.ok) {
+      await safeCancelBody(rpcRes);
       return { ok: false, status: 500, error: "Could not load similar designs." };
     }
 
-    const targets = (await targetRes.json()) as Array<{
-      id: string;
-      category_id: string;
-      tags: string[] | null;
-    }>;
-    if (!targets.length) {
-      await safeCancelBody(candRes);
-      return { ok: false, status: 404, error: "Design not found." };
-    }
-
-    if (!candRes.ok) {
-      await safeCancelBody(candRes);
-      return { ok: false, status: 500, error: "Could not load similar designs." };
-    }
-
-    const target = targets[0];
-    const targetTagSet = normalizeTagSet(target.tags);
-    const candidates = (await candRes.json()) as RawImageRow[];
-
-    const group1: RawImageRow[] = [];
-    const group2: RawImageRow[] = [];
-    const group3: RawImageRow[] = [];
-
-    for (const row of candidates) {
-      const sameCategory = row.category_id === target.category_id;
-      const sharedTag = hasOverlappingNormalizedTag(row.tags, targetTagSet);
-
-      if (sameCategory && sharedTag) {
-        group1.push(row);
-      } else if (sameCategory || sharedTag) {
-        group2.push(row);
-      } else {
-        group3.push(row);
+    const rows = (await rpcRes.json()) as RawRpcFeedRow[];
+    if (rows.length === 0) {
+      const checkRes = await fetch(
+        `${supabaseUrl}/rest/v1/images?select=id&id=eq.${encodeURIComponent(normalizedId)}&limit=1`,
+        { headers },
+      );
+      if (!checkRes.ok) {
+        await safeCancelBody(checkRes);
+        return { ok: false, status: 500, error: "Could not load similar designs." };
       }
+      const existing = (await checkRes.json()) as Array<{ id: string }>;
+      if (existing.length === 0) {
+        return { ok: false, status: 404, error: "Design not found." };
+      }
+      return { ok: true, items: [], hasMore: false };
     }
 
-    const combined = [
-      ...fisherYatesShuffle(group1),
-      ...fisherYatesShuffle(group2),
-      ...fisherYatesShuffle(group3),
-    ];
-
-    const hasMore = combined.length > safeLimit;
-    const items = combined
-      .slice(0, safeLimit)
-      .map((row) => mapRawRow(row, cloudinaryCloudName));
-
-    return { ok: true, items, hasMore };
+    const hasMore = rows.length > safeLimit;
+    const slice = hasMore ? rows.slice(0, safeLimit) : rows;
+    return {
+      ok: true,
+      items: slice.map((row) => mapRpcRow(row, cloudinaryCloudName)),
+      hasMore,
+    };
   } catch {
     return { ok: false, status: 500, error: "Could not load similar designs." };
   }
 }
 
-const HOME_CATALOG_BATCH_SIZE = 1000;
-const HOME_CATALOG_MAX_ROWS = 5000;
-
-export async function queryPublicHomeCatalogRest(
+export async function queryPublicGuestHomeFeedRest(
+  options: { excludeIds?: readonly string[]; limit?: number },
   runtimeEnv?: PostgrestRuntimeEnv,
 ): Promise<
-  | { ok: true; items: PublicFeedDesignItem[] }
+  | { ok: true; items: PublicFeedDesignItem[]; hasMore: boolean }
   | { ok: false; status: number; error: string }
 > {
   const { supabaseUrl, supabaseAnonKey, cloudinaryCloudName } =
@@ -753,102 +732,48 @@ export async function queryPublicHomeCatalogRest(
     return { ok: false, status: 500, error: "Supabase configuration missing." };
   }
 
-  const headers = buildRestHeaders(supabaseAnonKey);
+  const requestedLimit = Number(options.limit ?? 20);
+  const safeLimit = Number.isFinite(requestedLimit)
+    ? Math.min(40, Math.max(1, Math.trunc(requestedLimit)))
+    : 20;
 
-  const popularPromise = fetch(
-    `${supabaseUrl}/rest/v1/rpc/get_popular_image_ids`,
-    {
-      method: "POST",
-      headers: {
-        ...headers,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ p_limit: 10 }),
-    },
-  )
-    .then(async (res) => {
-      if (!res.ok) {
-        await safeCancelBody(res);
-        return [] as string[];
-      }
-      const rows = (await res.json()) as Array<{ image_id?: string }>;
-      return rows
-        .map((r) => r.image_id)
-        .filter((id): id is string => typeof id === "string" && isValidUuid(id));
-    })
-    .catch(() => [] as string[]);
-
-  const catalogPromise = (async (): Promise<RawImageRow[] | null> => {
-    const allRows: RawImageRow[] = [];
-    for (
-      let offset = 0;
-      offset < HOME_CATALOG_MAX_ROWS;
-      offset += HOME_CATALOG_BATCH_SIZE
-    ) {
-      const params = new URLSearchParams({
-        select: IMAGE_SELECT_COLS,
-        order: "created_at.desc,id.desc",
-        limit: String(HOME_CATALOG_BATCH_SIZE),
-        offset: String(offset),
-      });
-      const res = await fetch(
-        `${supabaseUrl}/rest/v1/images?${params.toString()}`,
-        { headers },
-      );
-      if (!res.ok) {
-        await safeCancelBody(res);
-        return null;
-      }
-      const batch = (await res.json()) as RawImageRow[];
-      allRows.push(...batch);
-      if (batch.length < HOME_CATALOG_BATCH_SIZE) {
-        break;
-      }
+  const cleanExclude: string[] = [];
+  for (const raw of options.excludeIds ?? []) {
+    if (isValidUuid(raw)) {
+      cleanExclude.push(raw.trim().toLowerCase());
+      if (cleanExclude.length >= 2000) break;
     }
-    return allRows;
-  })();
+  }
 
   try {
-    const [popularIds, rawRows] = await Promise.all([
-      popularPromise,
-      catalogPromise,
-    ]);
-    if (!rawRows) {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/rpc/get_guest_home_feed`,
+      {
+        method: "POST",
+        headers: {
+          ...buildRestHeaders(supabaseAnonKey),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          p_exclude: cleanExclude,
+          p_limit: safeLimit,
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      await safeCancelBody(res);
       return { ok: false, status: 500, error: "Could not load designs." };
     }
 
-    const catalog = rawRows.map((row) => mapRawRow(row, cloudinaryCloudName));
-    const byId = new Map<string, PublicFeedDesignItem>();
-    for (const item of catalog) {
-      byId.set(item.id, item);
-    }
-
-    const ordered: PublicFeedDesignItem[] = [];
-    const placed = new Set<string>();
-
-    for (const id of popularIds) {
-      const match = byId.get(id);
-      if (match && !placed.has(match.id)) {
-        placed.add(match.id);
-        ordered.push(match);
-      }
-    }
-
-    for (const item of catalog) {
-      if (item.isFeatured && !placed.has(item.id)) {
-        placed.add(item.id);
-        ordered.push(item);
-      }
-    }
-
-    for (const item of catalog) {
-      if (!placed.has(item.id)) {
-        placed.add(item.id);
-        ordered.push(item);
-      }
-    }
-
-    return { ok: true, items: ordered };
+    const rows = (await res.json()) as RawRpcFeedRow[];
+    const hasMore = rows.length > safeLimit;
+    const slice = hasMore ? rows.slice(0, safeLimit) : rows;
+    return {
+      ok: true,
+      items: slice.map((row) => mapRpcRow(row, cloudinaryCloudName)),
+      hasMore,
+    };
   } catch {
     return { ok: false, status: 500, error: "Could not load designs." };
   }

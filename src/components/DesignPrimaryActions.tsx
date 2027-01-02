@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Check, Heart, Link2, MessageCircle, Share2 } from "lucide-react";
-import { recordInquiryAction } from "@/app/actions/interactions";
 import { useViewer } from "@/components/ViewerProvider";
+import { isValidUuid } from "@/lib/admin-helpers";
 import { SITE_CONFIG, getWhatsAppUrl } from "@/lib/config";
+import { createClient } from "@/lib/supabase/client";
 
 interface DesignPrimaryActionsProps {
   designId: string;
@@ -211,9 +212,35 @@ export function DesignInquiryCallout({
 
   function handleInquiryClick() {
     // Fire-and-forget when signed in; never blocks opening WhatsApp.
-    if (user) {
-      void recordInquiryAction(designId);
+    if (
+      !user ||
+      !isValidUuid(designId) ||
+      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    ) {
+      return;
     }
+
+    const userId = user.id;
+    const cleanId = designId.trim();
+    void (async () => {
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from("inquiries")
+          .insert({ user_id: userId, image_id: cleanId });
+        if (
+          error &&
+          error.code !== "23505" &&
+          error.code !== "42P01" &&
+          error.code !== "PGRST205"
+        ) {
+          console.error("Failed to record inquiry:", error.message);
+        }
+      } catch {
+        // Never block or surface errors on fire-and-forget inquiry tracking.
+      }
+    })();
   }
 
   return (

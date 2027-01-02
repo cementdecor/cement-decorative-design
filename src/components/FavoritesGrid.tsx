@@ -98,7 +98,7 @@ export function FavoritesGrid() {
           )
           .eq("user_id", activeUserId)
           .order("created_at", { ascending: false })
-          .limit(200);
+          .limit(500);
 
         if (cancelled) return;
         if (!error && rows) {

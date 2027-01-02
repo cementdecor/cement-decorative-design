@@ -425,6 +425,49 @@ export type Database = {
           new_primary_width: number;
         }[];
       };
+      get_guest_home_feed: {
+        Args: {
+          p_exclude?: string[];
+          p_limit?: number;
+        };
+        Returns: {
+          category_id: string;
+          category_name: string;
+          category_slug: string;
+          cloudinary_public_id: string;
+          created_at: string;
+          description: string;
+          height: number;
+          id: string;
+          is_featured: boolean;
+          slide_count: number;
+          tags: string[];
+          title: string;
+          width: number;
+        }[];
+      };
+      get_similar_designs: {
+        Args: {
+          p_exclude?: string[];
+          p_image_id: string;
+          p_limit?: number;
+        };
+        Returns: {
+          category_id: string;
+          category_name: string;
+          category_slug: string;
+          cloudinary_public_id: string;
+          created_at: string;
+          description: string;
+          height: number;
+          id: string;
+          is_featured: boolean;
+          slide_count: number;
+          tags: string[];
+          title: string;
+          width: number;
+        }[];
+      };
       get_personalized_home_feed: {
         Args: {
           p_exclude?: string[];

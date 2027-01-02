@@ -193,23 +193,65 @@ export function DesignDetailContent({
     setSimilarError(null);
 
     try {
-      const res = await fetch(`/api/images/${design.id}/similar`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          exclude: Array.from(shownSimilarIdsRef.current),
-          limit: SIMILAR_BATCH_LIMIT,
-        }),
-      });
-      const payload = (await res.json().catch(() => null)) as
-        | (Partial<SimpleFeedBatch> & { error?: string })
-        | null;
+      const excludeList = Array.from(shownSimilarIdsRef.current);
+      let nextItems: FeedImageItem[] | null = null;
+      let nextHasMore = false;
 
-      if (!res.ok) {
-        throw new Error(payload?.error || "Could not load more designs.");
+      if (
+        process.env.NEXT_PUBLIC_SUPABASE_URL &&
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+      ) {
+        const supabase = createClient();
+        const { data, error } = await supabase.rpc("get_similar_designs", {
+          p_image_id: design.id,
+          p_exclude: excludeList.slice(0, 500),
+          p_limit: SIMILAR_BATCH_LIMIT,
+        });
+
+        if (!error && Array.isArray(data)) {
+          nextHasMore = data.length > SIMILAR_BATCH_LIMIT;
+          const slice = nextHasMore ? data.slice(0, SIMILAR_BATCH_LIMIT) : data;
+          nextItems = slice.map((row) => ({
+            id: row.id,
+            cloudinaryPublicId: row.cloudinary_public_id,
+            thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+            width: row.width,
+            height: row.height,
+            title: row.title,
+            description: row.description,
+            categoryId: row.category_id,
+            categoryName: row.category_name,
+            categorySlug: row.category_slug,
+            tags: Array.isArray(row.tags) ? row.tags : [],
+            createdAt: row.created_at,
+            isFeatured: Boolean(row.is_featured),
+            slideCount: row.slide_count,
+          }));
+        }
       }
 
-      const fresh = (payload?.items ?? []).filter(
+      if (nextItems === null) {
+        const res = await fetch(`/api/images/${design.id}/similar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            exclude: excludeList,
+            limit: SIMILAR_BATCH_LIMIT,
+          }),
+        });
+        const payload = (await res.json().catch(() => null)) as
+          | (Partial<SimpleFeedBatch> & { error?: string })
+          | null;
+
+        if (!res.ok) {
+          throw new Error(payload?.error || "Could not load more designs.");
+        }
+
+        nextItems = payload?.items ?? [];
+        nextHasMore = Boolean(payload?.hasMore);
+      }
+
+      const fresh = nextItems.filter(
         (item) => !shownSimilarIdsRef.current.has(item.id)
       );
       for (const item of fresh) {
@@ -218,7 +260,7 @@ export function DesignDetailContent({
       if (fresh.length > 0) {
         setSimilarItems((prev) => [...prev, ...fresh]);
       }
-      setSimilarHasMore(Boolean(payload?.hasMore));
+      setSimilarHasMore(nextHasMore);
     } catch (err) {
       setSimilarError(
         err instanceof Error ? err.message : "Could not load more designs."

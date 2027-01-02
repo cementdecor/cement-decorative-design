@@ -19,10 +19,15 @@ import {
 import { buildDesignJsonLd, getOgImageDescriptor } from "@/lib/seo";
 
 export const revalidate = 86400;
+export const dynamicParams = true;
+
+const STATIC_PRERENDER_DESIGN_LIMIT = 20;
 
 export async function generateStaticParams() {
   const designs = await getSitemapDesigns();
-  return designs.map((item) => ({ id: item.id }));
+  return designs
+    .slice(0, STATIC_PRERENDER_DESIGN_LIMIT)
+    .map((item) => ({ id: item.id }));
 }
 
 export async function generateMetadata({

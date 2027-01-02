@@ -12,9 +12,9 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, AlertCircle, X } from "lucide-react";
-import { toggleFavoriteAction } from "@/app/actions/interactions";
 import { AuthModal } from "@/components/AuthModal";
 import { FeedbackModal } from "@/components/FeedbackModal";
+import { isValidUuid } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
 import { getSanitizedDisplayName } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/client";
@@ -128,7 +128,7 @@ export function ViewerProvider({
         .from("favorites")
         .select("image_id")
         .eq("user_id", userId)
-        .limit(500);
+        .limit(1000);
 
       if (!active || seq !== syncSeq || error) return;
       setFavoriteIds(new Set((data ?? []).map((row) => row.image_id)));
@@ -303,7 +303,8 @@ export function ViewerProvider({
 
   const toggleFavorite = useCallback(
     async (imageId: string, nextPath?: string): Promise<boolean> => {
-      if (!userRef.current) {
+      const currentUser = userRef.current;
+      if (!currentUser) {
         openAuthModal({
           title: "Sign in to save favorites",
           description: `Sign in with Google to save your favorite ${SITE_CONFIG.studioName} designs and sync them across devices.`,
@@ -312,10 +313,24 @@ export function ViewerProvider({
         return false;
       }
 
+      if (!isSupabaseConfigured()) {
+        setToast({
+          kind: "error",
+          message: "Authentication service is not configured.",
+        });
+        return false;
+      }
+
+      if (!isValidUuid(imageId)) {
+        setToast({ kind: "error", message: "Invalid design ID." });
+        return false;
+      }
+
       if (pendingFavoritesRef.current.has(imageId)) {
         return false;
       }
 
+      const cleanId = imageId.trim();
       const wasFavorited = favoriteIdsRef.current.has(imageId);
       const desiredState = !wasFavorited;
 
@@ -328,11 +343,32 @@ export function ViewerProvider({
       });
 
       try {
-        const result = await toggleFavoriteAction(imageId, desiredState);
+        const supabase = createClient();
+        let dbError: { code?: string; message?: string } | null = null;
+
+        if (desiredState) {
+          const { error } = await supabase
+            .from("favorites")
+            .insert({ user_id: currentUser.id, image_id: cleanId });
+          if (error && error.code !== "23505") {
+            dbError = error;
+          }
+        } else {
+          const { error } = await supabase
+            .from("favorites")
+            .delete()
+            .eq("user_id", currentUser.id)
+            .eq("image_id", cleanId);
+          if (error) {
+            dbError = error;
+          }
+        }
+
         // Clear pending flag before updating favoriteIds so consumers (e.g. FavoritesGrid)
         // observe the settled state and refetch after the DB write has committed.
         pendingFavoritesRef.current.delete(imageId);
-        if (!result.ok) {
+
+        if (dbError) {
           setFavoriteIds((prev) => {
             const reverted = new Set(prev);
             if (wasFavorited) reverted.add(imageId);
@@ -340,23 +376,37 @@ export function ViewerProvider({
             return reverted;
           });
 
-          if (result.unauthenticated) {
-            setUser(null);
-            setFavoriteIds(new Set());
-            openAuthModal({
-              title: "Sign in to save favorites",
-              description: result.error,
-              nextPath,
-            });
-          } else {
-            setToast({ kind: "error", message: result.error });
+          const isAuthCode =
+            dbError.code === "42501" || dbError.code === "PGRST301";
+          if (isAuthCode) {
+            const {
+              data: { session },
+            } = await supabase.auth.getSession();
+            if (!session) {
+              setUser(null);
+              setFavoriteIds(new Set());
+              openAuthModal({
+                title: "Sign in to save favorites",
+                description: "Please sign in with Google to continue.",
+                nextPath,
+              });
+              return false;
+            }
           }
+
+          const message =
+            dbError.code === "23503"
+              ? "Design not found."
+              : desiredState
+                ? "Could not save favorite."
+                : "Could not remove favorite.";
+          setToast({ kind: "error", message });
           return false;
         }
 
         setFavoriteIds((prev) => {
           const synced = new Set(prev);
-          if (result.favorited) synced.add(imageId);
+          if (desiredState) synced.add(imageId);
           else synced.delete(imageId);
           return synced;
         });
