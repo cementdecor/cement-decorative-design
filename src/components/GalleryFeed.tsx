@@ -41,25 +41,6 @@ interface GalleryFeedProps {
   headingTitle?: string;
 }
 
-function isSameFeedOrder(
-  current: readonly FeedImageItem[] | undefined,
-  next: readonly FeedImageItem[],
-  currentHasMore: boolean,
-  nextHasMore: boolean
-): boolean {
-  if (
-    !current ||
-    current.length !== next.length ||
-    currentHasMore !== nextHasMore
-  ) {
-    return false;
-  }
-  for (let i = 0; i < current.length; i += 1) {
-    if (current[i]?.id !== next[i]?.id) return false;
-  }
-  return true;
-}
-
 function buildFeedApiUrl(params: {
   q?: string;
   categorySlug?: string;
@@ -194,8 +175,6 @@ export function GalleryFeed({
     new Set(initialItems.map((item) => item.id))
   );
   const homeOrderModeRef = useRef<"guest" | "personal">("guest");
-  const personalPage1AbortRef = useRef<AbortController | null>(null);
-  const personalPage1FetchedForRef = useRef<string | null>(null);
 
   pagesRef.current = pages;
   autoLoadLimitPagesRef.current = autoLoadLimitPages;
@@ -204,6 +183,9 @@ export function GalleryFeed({
   activeQueryRef.current = activeQuery;
   errorRef.current = error;
   userIdRef.current = user?.id ?? null;
+  // Keep Page 1 locked to SSR initialItems; signed-in personalization applies to Batch 2+.
+  homeOrderModeRef.current =
+    isHomeMode && authLoaded && user?.id ? "personal" : "guest";
 
   // Reset if server props update (e.g. navigation between /category/[slug] pages)
   useEffect(() => {
@@ -224,9 +206,6 @@ export function GalleryFeed({
     setLoadingMore(false);
     setError(null);
     setErrorSource(null);
-    personalPage1AbortRef.current?.abort();
-    personalPage1AbortRef.current = null;
-    personalPage1FetchedForRef.current = null;
     loadingMoreRef.current = false;
     inFlightQueryRef.current = null;
     lastSucceededQueryRef.current = null;
@@ -235,132 +214,6 @@ export function GalleryFeed({
     homeOrderModeRef.current =
       isHomeMode && userIdRef.current ? "personal" : "guest";
   }, [initialItems, initialNextCursor, initialHasMore, categorySlug, isHomeMode]);
-
-  // Personalize Home feed from Page 1 once auth resolves for a signed-in user.
-  // Keep SSR items visible while fetching; replace silently only if user hasn't
-  // started searching or loaded Batch 2+. Guests incur zero extra requests.
-  useEffect(() => {
-    if (!isHomeMode || !authLoaded) return;
-
-    const currentUserId = user?.id ?? null;
-    if (!currentUserId) {
-      personalPage1AbortRef.current?.abort();
-      personalPage1AbortRef.current = null;
-      personalPage1FetchedForRef.current = null;
-      homeOrderModeRef.current = "guest";
-      return;
-    }
-
-    homeOrderModeRef.current = "personal";
-
-    if (personalPage1FetchedForRef.current === currentUserId) {
-      return;
-    }
-
-    const urlQuery =
-      typeof window !== "undefined"
-        ? normalizeSearchInput(
-            new URLSearchParams(window.location.search).get("q")
-          ).trim()
-        : "";
-    if (
-      activeQueryRef.current ||
-      inFlightQueryRef.current ||
-      urlQuery ||
-      pagesRef.current.length > 1 ||
-      loadingMoreRef.current
-    ) {
-      return;
-    }
-
-    personalPage1AbortRef.current?.abort();
-    const controller = new AbortController();
-    personalPage1AbortRef.current = controller;
-    personalPage1FetchedForRef.current = currentUserId;
-
-    let timedOut = false;
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, PERSONAL_FEED_TIMEOUT_MS);
-
-    let settled = false;
-
-    void (async () => {
-      try {
-        const payload = await fetchPersonalizedHomeFeedRpc(
-          [],
-          DEFAULT_FEED_LIMIT,
-          controller.signal
-        );
-        settled = true;
-        if (!payload || !payload.isPersonalized || payload.items.length === 0) {
-          return;
-        }
-        const items = payload.items;
-
-        if (
-          controller.signal.aborted ||
-          userIdRef.current !== currentUserId ||
-          activeQueryRef.current ||
-          inFlightQueryRef.current ||
-          pagesRef.current.length > 1 ||
-          loadingMoreRef.current
-        ) {
-          return;
-        }
-
-        const dedupedItems: FeedImageItem[] = [];
-        const nextShownIds = new Set<string>();
-        for (const item of items) {
-          if (item && item.id && !nextShownIds.has(item.id)) {
-            nextShownIds.add(item.id);
-            dedupedItems.push(item);
-          }
-        }
-        if (dedupedItems.length === 0) return;
-
-        const nextHasMore = Boolean(payload?.hasMore);
-        if (
-          isSameFeedOrder(
-            pagesRef.current[0],
-            dedupedItems,
-            hasMoreRef.current,
-            nextHasMore
-          )
-        ) {
-          return;
-        }
-
-        shownIdsRef.current = nextShownIds;
-        hasMoreRef.current = nextHasMore;
-        setPages([dedupedItems]);
-        setHasMore(nextHasMore);
-      } catch {
-        settled = true;
-        // Fail silently and keep SSR Page 1 visible.
-      } finally {
-        clearTimeout(timeoutId);
-        if (personalPage1AbortRef.current === controller) {
-          personalPage1AbortRef.current = null;
-        }
-      }
-    })();
-
-    return () => {
-      clearTimeout(timeoutId);
-      if (!settled && !timedOut) {
-        controller.abort();
-        // Allow retry after React Strict Mode effect replay or transient unmount.
-        if (personalPage1FetchedForRef.current === currentUserId) {
-          personalPage1FetchedForRef.current = null;
-        }
-      }
-      if (personalPage1AbortRef.current === controller) {
-        personalPage1AbortRef.current = null;
-      }
-    };
-  }, [isHomeMode, authLoaded, user?.id]);
 
   const totalLoaded = useMemo(
     () => pages.reduce((sum, batch) => sum + batch.length, 0),
@@ -442,8 +295,6 @@ export function GalleryFeed({
         };
       }
 
-      personalPage1AbortRef.current?.abort();
-      personalPage1AbortRef.current = null;
       abortRef.current?.abort();
       const seq = ++requestSeqRef.current;
       loadingMoreRef.current = false;
@@ -578,8 +429,6 @@ export function GalleryFeed({
 
     if (isUsingHomePost) {
       if (!hasMoreRef.current) return;
-      personalPage1AbortRef.current?.abort();
-      personalPage1AbortRef.current = null;
     } else if (!nextCursorRef.current) {
       return;
     }

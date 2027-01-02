@@ -7,7 +7,7 @@ import { CategoryCarousel } from "@/components/CategoryCarousel";
 import { GalleryFeed } from "@/components/GalleryFeed";
 import { JsonLd } from "@/components/JsonLd";
 import { isCloudinaryConfigured } from "@/lib/cloudinary";
-import { safeHdUrl } from "@/lib/admin-helpers";
+import { safeDetailUrl } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
 import {
   DEFAULT_FEED_LIMIT,
@@ -161,7 +161,9 @@ export default async function HomePage() {
               ? "col-span-2 aspect-[16/10]"
               : "aspect-[5/4]";
             const heroImageUrl = item
-              ? (safeHdUrl(item.cloudinaryPublicId) ?? item.thumbUrl)
+              ? isPrimary
+                ? (safeDetailUrl(item.cloudinaryPublicId) ?? item.thumbUrl)
+                : (item.thumbUrl ?? safeDetailUrl(item.cloudinaryPublicId))
               : null;
 
             if (item && heroImageUrl) {

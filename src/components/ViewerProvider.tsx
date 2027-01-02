@@ -78,6 +78,7 @@ export function ViewerProvider({
 
   const pendingFavoritesRef = useRef<Set<string>>(new Set());
   const pendingSignInToastRef = useRef(false);
+  const syncedUserIdRef = useRef<string | null>(null);
   const favoriteIdsRef = useRef<Set<string>>(favoriteIds);
   favoriteIdsRef.current = favoriteIds;
 
@@ -138,15 +139,30 @@ export function ViewerProvider({
       authUser: { id: string; user_metadata?: Record<string, unknown> } | null
     ) {
       if (!active) return;
-      const seq = ++syncSeq;
 
       if (!authUser) {
+        syncedUserIdRef.current = null;
         pendingSignInToastRef.current = false;
         setUser(null);
         setFavoriteIds(new Set());
         setAuthLoaded(true);
         return;
       }
+
+      const hasSignInNotice =
+        typeof document !== "undefined" &&
+        document.cookie
+          .split(";")
+          .some((part) => part.trim() === "cdd_auth_notice=signed_in");
+
+      // Supabase v2 re-fires onAuthStateChange on tab focus / token refresh;
+      // avoid re-fetching profiles + favorites or emitting a new user reference.
+      if (authUser.id === syncedUserIdRef.current && !hasSignInNotice) {
+        return;
+      }
+
+      const seq = ++syncSeq;
+      syncedUserIdRef.current = authUser.id;
 
       const fallbackName = getSanitizedDisplayName(
         authUser.user_metadata?.full_name
@@ -159,15 +175,10 @@ export function ViewerProvider({
       );
       setAuthModalState((prev) => (prev.open ? { open: false } : prev));
 
-      if (typeof document !== "undefined") {
-        const hasSignInNotice = document.cookie
-          .split(";")
-          .some((part) => part.trim() === "cdd_auth_notice=signed_in");
-        if (hasSignInNotice) {
-          document.cookie =
-            "cdd_auth_notice=; path=/; max-age=0; SameSite=Lax";
-          pendingSignInToastRef.current = true;
-        }
+      if (hasSignInNotice && typeof document !== "undefined") {
+        document.cookie =
+          "cdd_auth_notice=; path=/; max-age=0; SameSite=Lax";
+        pendingSignInToastRef.current = true;
       }
 
       const [{ data: profile }] = await Promise.all([
@@ -183,10 +194,21 @@ export function ViewerProvider({
       const resolvedName = getSanitizedDisplayName(
         profile?.display_name ?? fallbackName
       );
-      setUser({
-        id: authUser.id,
-        displayName: resolvedName,
-        isAdmin: profile?.role === "admin",
+      const isAdmin = profile?.role === "admin";
+      setUser((prev) => {
+        if (
+          prev &&
+          prev.id === authUser.id &&
+          prev.displayName === resolvedName &&
+          prev.isAdmin === isAdmin
+        ) {
+          return prev;
+        }
+        return {
+          id: authUser.id,
+          displayName: resolvedName,
+          isAdmin,
+        };
       });
       setAuthLoaded(true);
 
@@ -281,6 +303,7 @@ export function ViewerProvider({
     if (typeof document !== "undefined") {
       document.cookie = "cdd_auth_notice=; path=/; max-age=0; SameSite=Lax";
     }
+    syncedUserIdRef.current = null;
     setUser(null);
     setFavoriteIds(new Set());
     setFeedbackOpen(false);

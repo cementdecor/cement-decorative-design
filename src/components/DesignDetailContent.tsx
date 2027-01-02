@@ -125,9 +125,12 @@ export function DesignDetailContent({
     el.style.height = `${Math.max(76, Math.min(el.scrollHeight, 260))}px`;
   }, [commentBody]);
 
-  // "More like this" — 3-tier random grouping with explicit "Show more" (zero repeats)
-  const [similarItems, setSimilarItems] = useState<FeedImageItem[]>(
-    () => initialSimilar ?? []
+  const userId = user?.id ?? null;
+
+  // "More like this" — 3-tier random grouping with explicit "Show more" (zero repeats).
+  // Stored as separate batches so appending Batch 2+ never rebalances earlier columns.
+  const [similarBatches, setSimilarBatches] = useState<FeedImageItem[][]>(() =>
+    initialSimilar && initialSimilar.length > 0 ? [initialSimilar] : []
   );
   const [similarHasMore, setSimilarHasMore] = useState<boolean>(
     initialSimilarHasMore
@@ -146,7 +149,7 @@ export function DesignDetailContent({
 
   useEffect(() => {
     if (initialSimilar !== undefined) {
-      setSimilarItems(initialSimilar);
+      setSimilarBatches(initialSimilar.length > 0 ? [initialSimilar] : []);
       setSimilarHasMore(initialSimilarHasMore);
       shownSimilarIdsRef.current = new Set(
         initialSimilar.map((item) => item.id)
@@ -154,10 +157,14 @@ export function DesignDetailContent({
     }
   }, [design.id, initialSimilar, initialSimilarHasMore]);
 
+  const hasComments = comments.length > 0;
+
   // Check which comments on this design the signed-in user can delete (RLS-filtered).
   useEffect(() => {
     if (
-      !user ||
+      !userId ||
+      !commentsEnabled ||
+      !hasComments ||
       !process.env.NEXT_PUBLIC_SUPABASE_URL ||
       !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     ) {
@@ -180,7 +187,7 @@ export function DesignDetailContent({
     return () => {
       active = false;
     };
-  }, [design.id, user]);
+  }, [design.id, userId, commentsEnabled, hasComments]);
 
   async function handleShowMoreSimilar() {
     if (similarLoadingMore || !similarHasMore) return;
@@ -253,7 +260,7 @@ export function DesignDetailContent({
         shownSimilarIdsRef.current.add(item.id);
       }
       if (fresh.length > 0) {
-        setSimilarItems((prev) => [...prev, ...fresh]);
+        setSimilarBatches((prev) => [...prev, fresh]);
       }
       setSimilarHasMore(nextHasMore);
     } catch (err) {
@@ -565,7 +572,7 @@ export function DesignDetailContent({
       </div>
 
       {/* More Like This (explicit "Show more" — never auto-loads) */}
-      {similarItems.length > 0 && (
+      {similarBatches.length > 0 && (
         <section aria-labelledby={`similar-heading-${design.id}`}>
           <div className="mb-5 flex items-baseline justify-between gap-3">
             <h2
@@ -585,9 +592,16 @@ export function DesignDetailContent({
             )}
           </div>
 
-          <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
-            {similarItems.map((item) => (
-              <DesignCard key={item.id} item={item} />
+          <div className="space-y-0">
+            {similarBatches.map((batch, batchIndex) => (
+              <div
+                key={batch[0]?.id ?? batchIndex}
+                className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4"
+              >
+                {batch.map((item) => (
+                  <DesignCard key={item.id} item={item} />
+                ))}
+              </div>
             ))}
           </div>
 
