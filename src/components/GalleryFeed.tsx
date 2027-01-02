@@ -20,6 +20,16 @@ const SEARCH_DEBOUNCE_MS = 320;
 const INITIAL_AUTO_LOAD_PAGES = 4;
 const NEXT_AUTO_LOAD_STEP = 2;
 const PERSONAL_FEED_TIMEOUT_MS = 2500;
+const HOME_SKELETON_ASPECTS = [
+  "aspect-[3/4]",
+  "aspect-[4/3]",
+  "aspect-[4/5]",
+  "aspect-square",
+  "aspect-[4/5]",
+  "aspect-[3/4]",
+  "aspect-[4/3]",
+  "aspect-[4/5]",
+] as const;
 
 interface FeedSnapshot {
   pages: FeedImageItem[][];
@@ -70,11 +80,12 @@ function syncBrowserSearchUrl(nextQuery: string) {
   }
 }
 
-async function fetchPersonalizedHomeFeedRpc(
+async function fetchHomeFeedRpc(
+  rpcName: "get_personalized_home_feed" | "get_guest_home_feed",
   excludeIds: readonly string[],
   limit: number,
   signal?: AbortSignal
-): Promise<(SimpleFeedBatch & { isPersonalized: boolean }) | null> {
+): Promise<SimpleFeedBatch | null> {
   if (
     !process.env.NEXT_PUBLIC_SUPABASE_URL ||
     !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -83,10 +94,16 @@ async function fetchPersonalizedHomeFeedRpc(
   }
 
   const supabase = createClient();
-  let query = supabase.rpc("get_personalized_home_feed", {
-    p_exclude: excludeIds.slice(0, MAX_HOME_EXCLUDE_IDS),
-    p_limit: limit,
-  });
+  let query =
+    rpcName === "get_personalized_home_feed"
+      ? supabase.rpc("get_personalized_home_feed", {
+          p_exclude: excludeIds.slice(0, MAX_HOME_EXCLUDE_IDS),
+          p_limit: limit,
+        })
+      : supabase.rpc("get_guest_home_feed", {
+          p_exclude: excludeIds.slice(0, MAX_HOME_EXCLUDE_IDS),
+          p_limit: limit,
+        });
   if (signal) {
     query = query.abortSignal(signal);
   }
@@ -96,9 +113,18 @@ async function fetchPersonalizedHomeFeedRpc(
     return null;
   }
 
+  // If a signed-in session expired before Page 1, auth.uid() is null so
+  // get_personalized_home_feed returns []; return null to fall back cleanly.
+  if (
+    rpcName === "get_personalized_home_feed" &&
+    excludeIds.length === 0 &&
+    data.length === 0
+  ) {
+    return null;
+  }
+
   const hasMore = data.length > limit;
   const slice = hasMore ? data.slice(0, limit) : data;
-  const isPersonalized = Boolean(slice[0]?.is_personalized);
   const items: FeedImageItem[] = slice.map((row) => ({
     id: row.id,
     cloudinaryPublicId: row.cloudinary_public_id,
@@ -116,7 +142,7 @@ async function fetchPersonalizedHomeFeedRpc(
     slideCount: row.slide_count,
   }));
 
-  return { items, hasMore, isPersonalized };
+  return { items, hasMore };
 }
 
 export function GalleryFeed({
@@ -148,14 +174,19 @@ export function GalleryFeed({
   const [activeQuery, setActiveQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [errorSource, setErrorSource] = useState<"search" | "loadMore" | null>(
-    null
+  const [initialHomeLoading, setInitialHomeLoading] = useState<boolean>(
+    () => isHomeMode && initialItems.length === 0
   );
+  const [error, setError] = useState<string | null>(null);
+  const [errorSource, setErrorSource] = useState<
+    "search" | "loadMore" | "initialHome" | null
+  >(null);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const homeInitialAbortRef = useRef<AbortController | null>(null);
+  const homeInitialFetchStartedRef = useRef<boolean>(initialItems.length > 0);
   const requestSeqRef = useRef(0);
   const loadingMoreRef = useRef(false);
   const pagesRef = useRef<FeedImageItem[][]>(pages);
@@ -183,7 +214,7 @@ export function GalleryFeed({
   activeQueryRef.current = activeQuery;
   errorRef.current = error;
   userIdRef.current = user?.id ?? null;
-  // Keep Page 1 locked to SSR initialItems; signed-in personalization applies to Batch 2+.
+  // Home feed fetches directly via Supabase RPC once authLoaded is true.
   homeOrderModeRef.current =
     isHomeMode && authLoaded && user?.id ? "personal" : "guest";
 
@@ -193,7 +224,9 @@ export function GalleryFeed({
       didMountResetRef.current = true;
       return;
     }
-    setPages(initialItems.length > 0 ? [initialItems] : []);
+    homeInitialAbortRef.current?.abort();
+    const hasInitial = initialItems.length > 0;
+    setPages(hasInitial ? [initialItems] : []);
     setNextCursor(initialNextCursor);
     setHasMore(
       typeof initialHasMore === "boolean"
@@ -204,9 +237,11 @@ export function GalleryFeed({
     setActiveQuery("");
     setSearching(false);
     setLoadingMore(false);
+    setInitialHomeLoading(isHomeMode && !hasInitial);
     setError(null);
     setErrorSource(null);
     loadingMoreRef.current = false;
+    homeInitialFetchStartedRef.current = hasInitial;
     inFlightQueryRef.current = null;
     lastSucceededQueryRef.current = null;
     preSearchSnapshotRef.current = null;
@@ -214,6 +249,138 @@ export function GalleryFeed({
     homeOrderModeRef.current =
       isHomeMode && userIdRef.current ? "personal" : "guest";
   }, [initialItems, initialNextCursor, initialHasMore, categorySlug, isHomeMode]);
+
+  const loadInitialHomePage = useCallback(async (signal?: AbortSignal) => {
+    const seq = requestSeqRef.current;
+    setInitialHomeLoading(true);
+    setError(null);
+    setErrorSource(null);
+
+    try {
+      const wantPersonal = Boolean(userIdRef.current);
+      const rpcName = wantPersonal
+        ? "get_personalized_home_feed"
+        : "get_guest_home_feed";
+
+      let payload: (SimpleFeedBatch & { error?: string }) | null = null;
+      try {
+        payload = await fetchHomeFeedRpc(
+          rpcName,
+          [],
+          DEFAULT_FEED_LIMIT,
+          signal
+        );
+      } catch {
+        // Fall back to /api/images if the direct Supabase RPC throws.
+      }
+      if (signal?.aborted) return;
+
+      if (!payload) {
+        const res = await fetch("/api/images", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "home",
+            personal: false,
+            exclude: [],
+            limit: DEFAULT_FEED_LIMIT,
+          }),
+          signal,
+        });
+        const apiPayload = (await res.json().catch(() => null)) as
+          | (SimpleFeedBatch & { error?: string })
+          | null;
+
+        if (!res.ok) {
+          throw new Error(apiPayload?.error || "Could not load designs.");
+        }
+        payload = apiPayload;
+      }
+
+      if (signal?.aborted) return;
+
+      const items = payload?.items ?? [];
+      const nextHasMore = Boolean(payload?.hasMore);
+
+      // If search started while Page 1 was in flight, preserve it for when search clears.
+      if (seq !== requestSeqRef.current || activeQueryRef.current) {
+        const snapshot = preSearchSnapshotRef.current;
+        if (snapshot && snapshot.pages.length === 0) {
+          preSearchSnapshotRef.current = {
+            ...snapshot,
+            pages: items.length > 0 ? [items] : [],
+            nextCursor: null,
+            hasMore: nextHasMore,
+            shownIds: new Set(items.map((item) => item.id)),
+            homeOrderMode: wantPersonal ? "personal" : "guest",
+          };
+        }
+        return;
+      }
+
+      shownIdsRef.current = new Set(items.map((item) => item.id));
+      setPages(items.length > 0 ? [items] : []);
+      setNextCursor(null);
+      setHasMore(nextHasMore);
+      homeOrderModeRef.current = wantPersonal ? "personal" : "guest";
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (seq !== requestSeqRef.current || activeQueryRef.current) {
+        return;
+      }
+      setErrorSource("initialHome");
+      setError(
+        err instanceof Error ? err.message : "Could not load designs."
+      );
+    } finally {
+      if (!signal?.aborted) {
+        setInitialHomeLoading(false);
+      }
+    }
+  }, []);
+
+  // Direct client-side Page 1 fetch for Home once authLoaded settles (fires once per mount).
+  useEffect(() => {
+    if (!isHomeMode || !authLoaded || activeQuery) return;
+    if (pagesRef.current.length > 0) {
+      setInitialHomeLoading(false);
+      return;
+    }
+    if (homeInitialFetchStartedRef.current) return;
+
+    if (enableSearchListener && typeof window !== "undefined") {
+      const urlQ = normalizeSearchInput(
+        new URLSearchParams(window.location.search).get("q")
+      ).trim();
+      if (urlQ) {
+        return;
+      }
+    }
+
+    homeInitialFetchStartedRef.current = true;
+    const controller = new AbortController();
+    homeInitialAbortRef.current = controller;
+    let settled = false;
+
+    void loadInitialHomePage(controller.signal).then(() => {
+      settled = true;
+    });
+
+    return () => {
+      controller.abort();
+      if (!settled) {
+        homeInitialFetchStartedRef.current = false;
+      }
+    };
+  }, [
+    isHomeMode,
+    authLoaded,
+    activeQuery,
+    enableSearchListener,
+    loadInitialHomePage,
+  ]);
 
   const totalLoaded = useMemo(
     () => pages.reduce((sum, batch) => sum + batch.length, 0),
@@ -260,6 +427,9 @@ export function GalleryFeed({
           setPages(snapshot.pages);
           setNextCursor(snapshot.nextCursor);
           setHasMore(snapshot.hasMore);
+          if (isHomeMode && snapshot.pages.length === 0) {
+            setInitialHomeLoading(true);
+          }
           shownIdsRef.current = new Set(snapshot.shownIds);
           homeOrderModeRef.current =
             isHomeMode && userIdRef.current ? "personal" : "guest";
@@ -268,6 +438,9 @@ export function GalleryFeed({
           setPages(initialItems.length > 0 ? [initialItems] : []);
           setNextCursor(initialNextCursor);
           setHasMore(resolvedInitialHasMore);
+          if (isHomeMode && initialItems.length === 0) {
+            setInitialHomeLoading(true);
+          }
           shownIdsRef.current = new Set(initialItems.map((item) => item.id));
           homeOrderModeRef.current =
             isHomeMode && userIdRef.current ? "personal" : "guest";
@@ -428,7 +601,7 @@ export function GalleryFeed({
     }
 
     if (isUsingHomePost) {
-      if (!hasMoreRef.current) return;
+      if (!hasMoreRef.current || pagesRef.current.length === 0) return;
     } else if (!nextCursorRef.current) {
       return;
     }
@@ -461,7 +634,8 @@ export function GalleryFeed({
             PERSONAL_FEED_TIMEOUT_MS
           );
           try {
-            const rpcResult = await fetchPersonalizedHomeFeedRpc(
+            const rpcResult = await fetchHomeFeedRpc(
+              "get_personalized_home_feed",
               excludeList,
               DEFAULT_FEED_LIMIT,
               personalController.signal
@@ -564,9 +738,20 @@ export function GalleryFeed({
     }
   }, [isHomeMode, categorySlug, searching]);
 
+  const showInitialHomeSkeleton =
+    isHomeMode &&
+    !activeQuery &&
+    !searching &&
+    !error &&
+    pages.length === 0 &&
+    (initialHomeLoading || !authLoaded);
   const canAutoLoadMore = pages.length < autoLoadLimitPages;
   const showLoadMore =
-    !searching && (isHomeMode && !activeQuery ? hasMore : Boolean(nextCursor));
+    !searching &&
+    !showInitialHomeSkeleton &&
+    (isHomeMode && !activeQuery
+      ? hasMore && pages.length > 0
+      : Boolean(nextCursor));
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -648,8 +833,37 @@ export function GalleryFeed({
         </h2>
       )}
 
+      {/* Live status announcement for initial home skeleton */}
+      {isHomeMode && (
+        <p role="status" className="sr-only">
+          {showInitialHomeSkeleton ? "Loading designs" : ""}
+        </p>
+      )}
+
+      {/* Initial Home Masonry Skeleton (waits for authLoaded + Page 1 RPC so zero static cards swap) */}
+      {showInitialHomeSkeleton && (
+        <div
+          aria-busy="true"
+          aria-hidden="true"
+          inert
+          className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4"
+        >
+          {HOME_SKELETON_ASPECTS.map((aspectClass, idx) => (
+            <div key={idx} className="mb-5 break-inside-avoid sm:mb-6">
+              <div
+                className={`w-full rounded-xl bg-muted motion-safe:animate-pulse ${aspectClass}`}
+              />
+              <div className="px-1 pt-2.5 pb-1">
+                <div className="h-4 w-3/4 rounded bg-muted motion-safe:animate-pulse" />
+                <div className="mt-1.5 h-3 w-1/3 rounded bg-muted motion-safe:animate-pulse" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Empty States */}
-      {!searching && totalLoaded === 0 && !error && (
+      {!searching && !showInitialHomeSkeleton && totalLoaded === 0 && !error && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-16 text-center">
           {activeQuery ? (
             <>
@@ -697,7 +911,7 @@ export function GalleryFeed({
         <div className={searching ? "opacity-60 transition-opacity" : undefined}>
           {pages.map((batch, batchIndex) => (
             <div
-              key={batchIndex}
+              key={batch[0]?.id ?? batchIndex}
               className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4"
             >
               {batch.map((item, itemIndex) => (
@@ -725,7 +939,13 @@ export function GalleryFeed({
           <button
             type="button"
             onClick={() => {
-              if (errorSource === "loadMore" && totalLoaded > 0) {
+              if (errorSource === "initialHome") {
+                homeInitialFetchStartedRef.current = true;
+                homeInitialAbortRef.current?.abort();
+                const controller = new AbortController();
+                homeInitialAbortRef.current = controller;
+                void loadInitialHomePage(controller.signal);
+              } else if (errorSource === "loadMore" && totalLoaded > 0) {
                 void loadMore();
               } else {
                 void runSearch(activeQuery, { updateUrl: false, force: true });

@@ -10,11 +10,9 @@ import { isCloudinaryConfigured } from "@/lib/cloudinary";
 import { safeDetailUrl } from "@/lib/admin-helpers";
 import { SITE_CONFIG } from "@/lib/config";
 import {
-  DEFAULT_FEED_LIMIT,
   getBeforeAfterShowcase,
   getCategories,
   getHeroShowcase,
-  getHomeFeedPage,
   getSiteStats,
 } from "@/lib/feed";
 import {
@@ -77,14 +75,12 @@ const HERO_FALLBACK_FRAMES = [
 ] as const;
 
 export default async function HomePage() {
-  const [stats, categories, beforeAfter, heroItems, initialFeed] =
-    await Promise.all([
-      getSiteStats(),
-      getCategories(),
-      getBeforeAfterShowcase(),
-      getHeroShowcase(),
-      getHomeFeedPage({ excludeIds: [], limit: DEFAULT_FEED_LIMIT }),
-    ]);
+  const [stats, categories, beforeAfter, heroItems] = await Promise.all([
+    getSiteStats(),
+    getCategories(),
+    getBeforeAfterShowcase(),
+    getHeroShowcase(),
+  ]);
 
   if (heroItems.length > 0 && isCloudinaryConfigured()) {
     preconnect("https://res.cloudinary.com");
@@ -241,9 +237,9 @@ export default async function HomePage() {
         >
           <GalleryFeed
             feedMode="home"
-            initialItems={initialFeed.items}
+            initialItems={[]}
             initialNextCursor={null}
-            initialHasMore={initialFeed.hasMore}
+            initialHasMore={true}
             enableSearchListener
             headingTitle="Latest designs"
           />
