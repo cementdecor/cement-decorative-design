@@ -1,4 +1,5 @@
 import {
+  getDetailUrl,
   getFeedThumbUrl,
   getHdUrl,
   getOgImageUrl,
@@ -100,6 +101,12 @@ export function safeFeedThumbUrl(
   publicId: string | null | undefined
 ): string | null {
   return buildSafeCloudinaryUrl(publicId, getFeedThumbUrl);
+}
+
+export function safeDetailUrl(
+  publicId: string | null | undefined
+): string | null {
+  return buildSafeCloudinaryUrl(publicId, getDetailUrl);
 }
 
 export function safeHdUrl(

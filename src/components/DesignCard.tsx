@@ -4,7 +4,6 @@ import Link, { useLinkStatus } from "next/link";
 import type { MouseEvent } from "react";
 import { Heart, Layers, Loader2 } from "lucide-react";
 import { useViewer } from "@/components/ViewerProvider";
-import { setPendingDesignPreview } from "@/lib/design-preview-store";
 import type { FeedImageItem } from "@/lib/feed";
 
 interface DesignCardProps {
@@ -40,19 +39,6 @@ export function DesignCard({
   const displayTitle = item.title || "Untitled design";
   const designHref = `/design/${item.id}`;
 
-  function handleDesignClick(e: MouseEvent<HTMLAnchorElement>) {
-    if (
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey ||
-      e.button !== 0
-    ) {
-      return;
-    }
-    setPendingDesignPreview(item);
-  }
-
   async function handleHeartClick(e: MouseEvent<HTMLButtonElement>) {
     e.preventDefault();
     e.stopPropagation();
@@ -71,7 +57,6 @@ export function DesignCard({
         <Link
           href={designHref}
           prefetch={false}
-          onClick={handleDesignClick}
           className="block h-full w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           aria-label={`View ${displayTitle}`}
         >
@@ -134,7 +119,6 @@ export function DesignCard({
           <Link
             href={designHref}
             prefetch={false}
-            onClick={handleDesignClick}
             className="transition hover:text-muted-foreground"
           >
             {displayTitle}

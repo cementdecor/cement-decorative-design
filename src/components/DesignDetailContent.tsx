@@ -33,7 +33,6 @@ import {
   safeFeedThumbUrl,
   safeHdUrl,
 } from "@/lib/admin-helpers";
-import { clearPendingDesignPreview } from "@/lib/design-preview-store";
 import type {
   DesignDetailItem,
   DesignSlide,
@@ -106,10 +105,6 @@ export function DesignDetailContent({
     setActiveSlideIndex(0);
     setLightboxOpen(false);
   }
-
-  useEffect(() => {
-    clearPendingDesignPreview(design.id);
-  }, [design.id]);
 
   const [comments, setComments] = useState<PublicComment[]>(
     () => initialComments ?? []

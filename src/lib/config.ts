@@ -1,17 +1,34 @@
+const PROD_FALLBACK_SITE_URL = "https://designs.cementdecor.workers.dev";
+
+function isLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "[::1]"
+  );
+}
+
 function sanitizeSiteUrl(value: string | undefined): string {
+  const isProd = process.env.NODE_ENV === "production";
+  const fallback = isProd ? PROD_FALLBACK_SITE_URL : "http://localhost:3000";
   const trimmed = (value ?? "").trim().replace(/\/+$/, "");
-  if (!trimmed) return "http://localhost:3000";
+  if (!trimmed) return fallback;
 
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      if (isProd && isLocalHostname(parsed.hostname)) {
+        return fallback;
+      }
       return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
     }
   } catch {
-    // Fall back to localhost if NEXT_PUBLIC_SITE_URL is malformed.
+    // Fall back if NEXT_PUBLIC_SITE_URL is malformed.
   }
 
-  return "http://localhost:3000";
+  return fallback;
 }
 
 function sanitizeExternalUrl(value: string | undefined): string | null {

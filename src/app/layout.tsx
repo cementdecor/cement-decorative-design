@@ -7,7 +7,6 @@ import "@fontsource/manrope/latin-600.css";
 import "@fontsource/manrope/latin-700.css";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
-import { InstantDesignPreview } from "@/components/InstantDesignPreview";
 import { ViewerProvider } from "@/components/ViewerProvider";
 import { SITE_CONFIG } from "@/lib/config";
 import { getCategories, getCommentsEnabled } from "@/lib/feed";
@@ -79,7 +78,6 @@ export default async function RootLayout({
           />
           <div className="w-full min-w-0 flex-1">
             {children}
-            <InstantDesignPreview />
           </div>
           <Footer />
         </ViewerProvider>

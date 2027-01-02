@@ -2,6 +2,7 @@ export const CLOUDINARY_UPLOAD_FOLDER = "cement-designs";
 
 export const CLOUDINARY_PRESETS = {
   feedThumb: "w_480,c_limit,f_auto,q_auto:eco",
+  detail: "w_960,c_limit,f_auto,q_auto:good",
   hd: "w_1600,c_limit,f_auto,q_auto:best",
   og: "w_1200,c_limit,f_jpg,q_auto",
 } as const;
@@ -55,7 +56,12 @@ export function getFeedThumbUrl(publicId: string): string {
   return buildCloudinaryUrl(publicId, CLOUDINARY_PRESETS.feedThumb);
 }
 
-/** High-resolution detail modal / design page image. */
+/** Design page stage image (single crisp 960px fetch). */
+export function getDetailUrl(publicId: string): string {
+  return buildCloudinaryUrl(publicId, CLOUDINARY_PRESETS.detail);
+}
+
+/** High-resolution fullscreen lightbox / zoom image. */
 export function getHdUrl(publicId: string): string {
   return buildCloudinaryUrl(publicId, CLOUDINARY_PRESETS.hd);
 }

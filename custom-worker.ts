@@ -423,6 +423,8 @@ export default {
         const headers = new Headers(request.headers);
         headers.delete("cookie");
         headers.delete("authorization");
+        headers.delete("cache-control");
+        headers.delete("pragma");
         // Collapse client navigation "came from" variants into one cached RSC entry.
         if (
           headers.get("rsc") === "1" &&

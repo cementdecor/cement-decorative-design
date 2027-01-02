@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { ChevronLeft, ChevronRight, Maximize2 } from "lucide-react";
+import { safeDetailUrl } from "@/lib/admin-helpers";
 import type { DesignSlide } from "@/lib/feed";
 
 interface DesignImageCarouselProps {
@@ -55,77 +56,32 @@ function findNearestSlideIndex(track: HTMLDivElement, count: number): number {
   return closest;
 }
 
+function getStageUrl(slide: DesignSlide): string {
+  return safeDetailUrl(slide.cloudinaryPublicId) ?? slide.hdUrl ?? slide.thumbUrl;
+}
+
 function SlideImage({
   slide,
   alt,
-  loadHd,
-  eager = false,
+  active,
 }: {
   slide: DesignSlide;
   alt: string;
-  loadHd: boolean;
-  eager?: boolean;
+  active: boolean;
 }) {
-  // Latch HD loading once requested so swiping back never unmounts/flashes the thumb.
-  const [hdRequested, setHdRequested] = useState(loadHd);
-  const [hdLoaded, setHdLoaded] = useState(false);
-  const [hdInstant, setHdInstant] = useState(false);
-  const [hdError, setHdError] = useState(false);
-  const hdRef = useRef<HTMLImageElement | null>(null);
-
-  if (loadHd && !hdRequested) {
-    setHdRequested(true);
-  }
-
-  useEffect(() => {
-    setHdError(false);
-    const img = hdRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      setHdInstant(true);
-      setHdLoaded(true);
-    }
-  }, [slide.hdUrl, hdRequested]);
-
-  const setHdImgRef = useCallback((node: HTMLImageElement | null) => {
-    hdRef.current = node;
-    if (node && node.complete && node.naturalWidth > 0) {
-      setHdInstant(true);
-      setHdLoaded(true);
-    }
-  }, []);
-
-  const showHd = hdRequested && slide.hdUrl !== slide.thumbUrl && !hdError;
-
   return (
     <div className="relative flex h-full w-full items-center justify-center">
       <img
-        src={slide.thumbUrl}
+        src={getStageUrl(slide)}
         alt={alt}
         width={slide.width}
         height={slide.height}
-        loading={eager ? "eager" : "lazy"}
+        loading={active ? "eager" : "lazy"}
+        fetchPriority={active ? "high" : undefined}
         decoding="async"
         draggable={false}
         className="h-full w-full object-contain select-none"
       />
-      {showHd && (
-        <img
-          key={slide.hdUrl}
-          ref={setHdImgRef}
-          src={slide.hdUrl}
-          alt=""
-          aria-hidden="true"
-          width={slide.width}
-          height={slide.height}
-          decoding="async"
-          draggable={false}
-          onLoad={() => setHdLoaded(true)}
-          onError={() => setHdError(true)}
-          className={`absolute inset-0 h-full w-full object-contain select-none ${
-            hdInstant ? "" : "transition-opacity duration-300 motion-reduce:transition-none"
-          } ${hdLoaded ? "opacity-100" : "opacity-0"}`}
-        />
-      )}
     </div>
   );
 }
@@ -151,13 +107,7 @@ export function DesignImageCarousel({
 
   // Keep live UI indicator state local so swiping never re-renders the entire detail page.
   const [visualIndex, setVisualIndex] = useState(clampedPropIndex);
-  const [settledIndex, setSettledIndex] = useState(clampedPropIndex);
   const [statusMessage, setStatusMessage] = useState("");
-
-  const [singleHdLoaded, setSingleHdLoaded] = useState(false);
-  const [singleHdInstant, setSingleHdInstant] = useState(false);
-  const [singleHdError, setSingleHdError] = useState(false);
-  const singleHdRef = useRef<HTMLImageElement>(null);
 
   const visualIndexRef = useRef(visualIndex);
   visualIndexRef.current = visualIndex;
@@ -187,17 +137,6 @@ export function DesignImageCarousel({
     Math.max(0, slides.length - 1)
   );
   const primary = slides[0] ?? null;
-
-  useEffect(() => {
-    setSingleHdLoaded(false);
-    setSingleHdInstant(false);
-    setSingleHdError(false);
-    const img = singleHdRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      setSingleHdInstant(true);
-      setSingleHdLoaded(true);
-    }
-  }, [primary?.hdUrl]);
 
   const clearScheduledWork = useCallback(() => {
     if (scrollRafRef.current !== null) {
@@ -239,7 +178,6 @@ export function DesignImageCarousel({
       cancelPendingTarget();
       visualIndexRef.current = clamped;
       setVisualIndex((prev) => (prev === clamped ? prev : clamped));
-      setSettledIndex((prev) => (prev === clamped ? prev : clamped));
 
       if (clamped !== lastAnnouncedIndexRef.current) {
         lastAnnouncedIndexRef.current = clamped;
@@ -302,7 +240,6 @@ export function DesignImageCarousel({
     lastAnnouncedIndexRef.current = clampedPropIndex;
     visualIndexRef.current = clampedPropIndex;
     setVisualIndex(clampedPropIndex);
-    setSettledIndex(clampedPropIndex);
     setStatusMessage("");
 
     const track = trackRef.current;
@@ -330,7 +267,6 @@ export function DesignImageCarousel({
     lastAnnouncedIndexRef.current = clampedPropIndex;
     visualIndexRef.current = clampedPropIndex;
     setVisualIndex(clampedPropIndex);
-    setSettledIndex(clampedPropIndex);
 
     if (track && track.clientWidth > 0) {
       const expectedLeft = getSlideOffsetLeft(track, clampedPropIndex);
@@ -572,7 +508,7 @@ export function DesignImageCarousel({
     );
   }
 
-  // Single-slide mode: clean V1 progressive thumb-to-HD stage with zoom icon
+  // Single-slide mode: single crisp w_960 stage image with zoom icon
   if (slides.length === 1) {
     const ratio = primary.width / Math.max(1, primary.height);
     const imageBoxStyle: CSSProperties = {
@@ -593,30 +529,14 @@ export function DesignImageCarousel({
           style={imageBoxStyle}
         >
           <img
-            src={primary.thumbUrl}
+            src={getStageUrl(primary)}
             alt={altText}
             width={primary.width}
             height={primary.height}
+            fetchPriority="high"
             decoding="async"
             className="h-full w-full object-cover"
           />
-          {!singleHdError && (
-            <img
-              key={primary.hdUrl}
-              ref={singleHdRef}
-              src={primary.hdUrl}
-              alt=""
-              aria-hidden="true"
-              width={primary.width}
-              height={primary.height}
-              decoding="async"
-              onLoad={() => setSingleHdLoaded(true)}
-              onError={() => setSingleHdError(true)}
-              className={`absolute inset-0 h-full w-full object-cover ${
-                singleHdInstant ? "" : "transition-opacity duration-300 motion-reduce:transition-none"
-              } ${singleHdLoaded ? "opacity-100" : "opacity-0"}`}
-            />
-          )}
           <span
             aria-hidden="true"
             className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex size-8 items-center justify-center rounded-full bg-black/65 text-white opacity-90 shadow-2xs transition group-hover/stage:scale-105 group-hover/stage:opacity-100 sm:opacity-0 sm:group-hover/stage:opacity-100 sm:group-focus-visible/stage:opacity-100"
@@ -651,8 +571,7 @@ export function DesignImageCarousel({
           className="no-scrollbar relative flex h-full w-full snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
         >
           {slides.map((slide, index) => {
-            const isNearSettled = Math.abs(index - settledIndex) <= 1;
-            const eagerThumb = index <= 1 || Math.abs(index - safeIndex) <= 1;
+            const isActive = index === safeIndex;
             return (
               <div
                 key={slide.id}
@@ -671,8 +590,7 @@ export function DesignImageCarousel({
                   <SlideImage
                     slide={slide}
                     alt={`${altText} — photo ${index + 1} of ${slides.length}`}
-                    loadHd={isNearSettled}
-                    eager={eagerThumb}
+                    active={isActive}
                   />
                 </button>
               </div>
