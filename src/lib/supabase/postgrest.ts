@@ -737,3 +737,119 @@ export async function queryPublicSimilarDesignsRest(
     return { ok: false, status: 500, error: "Could not load similar designs." };
   }
 }
+
+const HOME_CATALOG_BATCH_SIZE = 1000;
+const HOME_CATALOG_MAX_ROWS = 5000;
+
+export async function queryPublicHomeCatalogRest(
+  runtimeEnv?: PostgrestRuntimeEnv,
+): Promise<
+  | { ok: true; items: PublicFeedDesignItem[] }
+  | { ok: false; status: number; error: string }
+> {
+  const { supabaseUrl, supabaseAnonKey, cloudinaryCloudName } =
+    resolveEnv(runtimeEnv);
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return { ok: false, status: 500, error: "Supabase configuration missing." };
+  }
+
+  const headers = buildRestHeaders(supabaseAnonKey);
+
+  const popularPromise = fetch(
+    `${supabaseUrl}/rest/v1/rpc/get_popular_image_ids`,
+    {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ p_limit: 10 }),
+    },
+  )
+    .then(async (res) => {
+      if (!res.ok) {
+        await safeCancelBody(res);
+        return [] as string[];
+      }
+      const rows = (await res.json()) as Array<{ image_id?: string }>;
+      return rows
+        .map((r) => r.image_id)
+        .filter((id): id is string => typeof id === "string" && isValidUuid(id));
+    })
+    .catch(() => [] as string[]);
+
+  const catalogPromise = (async (): Promise<RawImageRow[] | null> => {
+    const allRows: RawImageRow[] = [];
+    for (
+      let offset = 0;
+      offset < HOME_CATALOG_MAX_ROWS;
+      offset += HOME_CATALOG_BATCH_SIZE
+    ) {
+      const params = new URLSearchParams({
+        select: IMAGE_SELECT_COLS,
+        order: "created_at.desc,id.desc",
+        limit: String(HOME_CATALOG_BATCH_SIZE),
+        offset: String(offset),
+      });
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/images?${params.toString()}`,
+        { headers },
+      );
+      if (!res.ok) {
+        await safeCancelBody(res);
+        return null;
+      }
+      const batch = (await res.json()) as RawImageRow[];
+      allRows.push(...batch);
+      if (batch.length < HOME_CATALOG_BATCH_SIZE) {
+        break;
+      }
+    }
+    return allRows;
+  })();
+
+  try {
+    const [popularIds, rawRows] = await Promise.all([
+      popularPromise,
+      catalogPromise,
+    ]);
+    if (!rawRows) {
+      return { ok: false, status: 500, error: "Could not load designs." };
+    }
+
+    const catalog = rawRows.map((row) => mapRawRow(row, cloudinaryCloudName));
+    const byId = new Map<string, PublicFeedDesignItem>();
+    for (const item of catalog) {
+      byId.set(item.id, item);
+    }
+
+    const ordered: PublicFeedDesignItem[] = [];
+    const placed = new Set<string>();
+
+    for (const id of popularIds) {
+      const match = byId.get(id);
+      if (match && !placed.has(match.id)) {
+        placed.add(match.id);
+        ordered.push(match);
+      }
+    }
+
+    for (const item of catalog) {
+      if (item.isFeatured && !placed.has(item.id)) {
+        placed.add(item.id);
+        ordered.push(item);
+      }
+    }
+
+    for (const item of catalog) {
+      if (!placed.has(item.id)) {
+        placed.add(item.id);
+        ordered.push(item);
+      }
+    }
+
+    return { ok: true, items: ordered };
+  } catch {
+    return { ok: false, status: 500, error: "Could not load designs." };
+  }
+}

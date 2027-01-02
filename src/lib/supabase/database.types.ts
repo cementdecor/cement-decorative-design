@@ -425,6 +425,28 @@ export type Database = {
           new_primary_width: number;
         }[];
       };
+      get_personalized_home_feed: {
+        Args: {
+          p_exclude?: string[];
+          p_limit?: number;
+        };
+        Returns: {
+          category_id: string;
+          category_name: string;
+          category_slug: string;
+          cloudinary_public_id: string;
+          created_at: string;
+          description: string;
+          height: number;
+          id: string;
+          is_featured: boolean;
+          is_personalized: boolean;
+          slide_count: number;
+          tags: string[];
+          title: string;
+          width: number;
+        }[];
+      };
       get_popular_image_ids: {
         Args: {
           p_limit?: number;

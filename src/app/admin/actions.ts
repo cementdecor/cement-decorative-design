@@ -21,7 +21,7 @@ import {
   deleteCloudinaryImage,
 } from "@/lib/cloudinary.server";
 import { CATALOG_CACHE_TAG, FEED_CACHE_TAGS } from "@/lib/feed";
-import { purgePages } from "@/lib/purge-pages";
+import { purgePages, purgePublicApi } from "@/lib/purge-pages";
 import { verifyAdminAccess } from "@/lib/supabase/auth";
 import type { Database } from "@/lib/supabase/database.types";
 import { createClient } from "@/lib/supabase/server";
@@ -178,7 +178,7 @@ function revalidateCatalogScopes(options: {
   paths?: ReadonlyArray<string | null | undefined>;
   layout?: boolean;
 }) {
-  after(() => purgePages());
+  after(() => Promise.allSettled([purgePages(), purgePublicApi()]));
   for (const tag of new Set(options.tags)) {
     updateTag(tag);
   }

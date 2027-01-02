@@ -6,9 +6,11 @@ import {
   isValidUuid,
   pingDatabaseRest,
   queryPublicDesignSlidesRest,
+  queryPublicHomeCatalogRest,
   queryPublicImagesPageRest,
   queryPublicSimilarDesignsRest,
   type PostgrestRuntimeEnv,
+  type PublicFeedDesignItem,
 } from "./src/lib/supabase/postgrest";
 
 const SLIDES_CACHE_NAME = "api-cache";
@@ -17,6 +19,10 @@ const SLIDES_CACHE_CONTROL =
 const PUBLIC_API_BROWSER_CACHE_CONTROL = "public, max-age=0";
 const PUBLIC_API_CDN_CACHE_CONTROL =
   "public, max-age=60, stale-while-revalidate=300";
+const PUBLIC_API_LONG_CDN_CACHE_CONTROL =
+  "max-age=300, stale-while-revalidate=3600";
+const INTERNAL_HOME_CATALOG_PATH = "/__internal/home-feed-catalog";
+const SUPABASE_AUTH_COOKIE_RE = /(?:^|;\s*)sb-[^=;]*auth-token[^=]*=/;
 
 const BASE_SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
@@ -39,12 +45,16 @@ function jsonResponse(
   cacheControl: string,
   headOnly = false,
   cdnCacheControl?: string,
+  cacheTag?: string,
 ): Response {
   const headers = new Headers(BASE_SECURITY_HEADERS);
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("Cache-Control", cacheControl);
   if (cdnCacheControl) {
     headers.set("Cloudflare-CDN-Cache-Control", cdnCacheControl);
+  }
+  if (cacheTag) {
+    headers.set("Cache-Tag", cacheTag);
   }
   return new Response(headOnly ? null : JSON.stringify(body), {
     status,
@@ -135,6 +145,7 @@ export class PublicApi extends WorkerEntrypoint<CloudflareEnv> {
         result.isSearch ? "no-store" : PUBLIC_API_BROWSER_CACHE_CONTROL,
         headOnly,
         result.isSearch ? undefined : PUBLIC_API_CDN_CACHE_CONTROL,
+        result.isSearch ? undefined : "api,api-images",
       );
     }
 
@@ -183,12 +194,38 @@ export class PublicApi extends WorkerEntrypoint<CloudflareEnv> {
       return jsonResponse(
         { items: result.items, hasMore: result.hasMore },
         200,
-        "no-store",
+        PUBLIC_API_BROWSER_CACHE_CONTROL,
         headOnly,
+        PUBLIC_API_LONG_CDN_CACHE_CONTROL,
+        "api,api-similar",
+      );
+    }
+
+    if (pathname === INTERNAL_HOME_CATALOG_PATH) {
+      const result = await queryPublicHomeCatalogRest(runtimeEnv);
+      if (!result.ok) {
+        return jsonResponse(
+          { error: result.error },
+          result.status,
+          "no-store",
+          headOnly,
+        );
+      }
+      return jsonResponse(
+        { items: result.items },
+        200,
+        PUBLIC_API_BROWSER_CACHE_CONTROL,
+        headOnly,
+        PUBLIC_API_LONG_CDN_CACHE_CONTROL,
+        "api,api-home-catalog",
       );
     }
 
     return jsonResponse({ error: "Not found." }, 404, "no-store", headOnly);
+  }
+
+  async purge(tags: string[] = ["api"]): Promise<void> {
+    await this.ctx.cache?.purge({ tags });
   }
 }
 
@@ -232,10 +269,38 @@ export default {
     ctx: ExecutionContext,
   ): Promise<Response> {
     const method = request.method.toUpperCase();
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    if (pathname.startsWith("/__internal/")) {
+      return jsonResponse(
+        { error: "Not found." },
+        404,
+        "no-store",
+        method === "HEAD",
+      );
+    }
+
     if (method === "GET" || method === "HEAD") {
-      const url = new URL(request.url);
-      const pathname = url.pathname;
       const headOnly = method === "HEAD";
+
+      if (pathname.startsWith("/_next/static/") && env.ASSETS) {
+        const assetRes = await env.ASSETS.fetch(request);
+        if (assetRes.status !== 404) {
+          return assetRes;
+        }
+        if (assetRes.body) {
+          ctx.waitUntil(assetRes.body.cancel().catch(() => {}));
+        }
+        return new Response(headOnly ? null : "Not Found", {
+          status: 404,
+          headers: {
+            ...BASE_SECURITY_HEADERS,
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store",
+          },
+        });
+      }
 
       if (pathname === "/api/health" || pathname === "/api/health/") {
         const result = await pingDatabaseRest(getRuntimeEnv(env));
@@ -394,6 +459,100 @@ export default {
           new Request(url, { method, headers, redirect: "manual" }),
         );
       }
+    }
+
+    if (
+      method === "POST" &&
+      (pathname === "/api/images" || pathname === "/api/images/")
+    ) {
+      const rawBody = await request.text();
+      let parsedBody: {
+        mode?: unknown;
+        personal?: unknown;
+        exclude?: unknown;
+        limit?: unknown;
+      } | null = null;
+      try {
+        parsedBody = JSON.parse(rawBody) as {
+          mode?: unknown;
+          personal?: unknown;
+          exclude?: unknown;
+          limit?: unknown;
+        };
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body." }, 400, "no-store");
+      }
+
+      const cookieHeader = request.headers.get("cookie") ?? "";
+      const hasAuthCookie = SUPABASE_AUTH_COOKIE_RE.test(cookieHeader);
+      const wantPersonal = parsedBody?.personal === true && hasAuthCookie;
+
+      if (
+        parsedBody &&
+        typeof parsedBody === "object" &&
+        parsedBody.mode === "home" &&
+        !wantPersonal
+      ) {
+        let limit = 20;
+        if (parsedBody.limit !== undefined && parsedBody.limit !== null) {
+          const n = Number(parsedBody.limit);
+          if (!Number.isInteger(n) || n < 1) {
+            return jsonResponse(
+              { error: "Invalid limit parameter." },
+              400,
+              "no-store",
+            );
+          }
+          limit = Math.min(40, n);
+        }
+
+        const excludeSet = new Set<string>();
+        if (Array.isArray(parsedBody.exclude)) {
+          for (const rawId of parsedBody.exclude) {
+            if (typeof rawId === "string" && isValidUuid(rawId)) {
+              excludeSet.add(rawId.trim().toLowerCase());
+              if (excludeSet.size >= 2000) break;
+            }
+          }
+        }
+
+        try {
+          const catalogUrl = new URL(INTERNAL_HOME_CATALOG_PATH, url.origin);
+          const catalogRes = await ctx.exports.PublicApi.fetch(
+            new Request(catalogUrl, { method: "GET" }),
+          );
+          if (catalogRes.ok) {
+            const catalogPayload = (await catalogRes.json()) as {
+              items?: PublicFeedDesignItem[];
+            };
+            if (Array.isArray(catalogPayload?.items)) {
+              const items: PublicFeedDesignItem[] = [];
+              let hasMore = false;
+              for (const item of catalogPayload.items) {
+                if (excludeSet.has(item.id.toLowerCase())) continue;
+                if (items.length < limit) {
+                  items.push(item);
+                } else {
+                  hasMore = true;
+                  break;
+                }
+              }
+              return jsonResponse({ items, hasMore }, 200, "no-store");
+            }
+          } else if (catalogRes.body) {
+            ctx.waitUntil(catalogRes.body.cancel().catch(() => {}));
+          }
+        } catch {
+          // Fall through to OpenNext handler if internal PublicApi fetch fails.
+        }
+      }
+
+      const replayRequest = new Request(request.url, {
+        method,
+        headers: request.headers,
+        body: rawBody,
+      });
+      return openNextHandler.fetch(replayRequest, env, ctx);
     }
 
     return openNextHandler.fetch(request, env, ctx);

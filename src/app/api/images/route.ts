@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isValidCategorySlug, isValidUuid } from "@/lib/admin-helpers";
+import {
+  isValidCategorySlug,
+  isValidUuid,
+  safeFeedThumbUrl,
+} from "@/lib/admin-helpers";
 import {
   DEFAULT_FEED_LIMIT,
   FeedCursorError,
@@ -7,12 +11,11 @@ import {
   MAX_HOME_EXCLUDE_IDS,
   getFeedPage,
   getHomeFeedPage,
-  getPersonalizedHomeFeedPage,
-  type SimpleFeedBatch,
+  type FeedImageItem,
 } from "@/lib/feed";
 import { createClient } from "@/lib/supabase/server";
 
-const PERSONAL_FEED_TIMEOUT_MS = 2500;
+const PERSONAL_FEED_TIMEOUT_MS = 2000;
 
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
@@ -135,63 +138,70 @@ export async function POST(request: NextRequest) {
   }
 
   const wantPersonal = body.personal === true;
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));
 
   try {
     if (
       wantPersonal &&
+      hasAuthCookie &&
       process.env.NEXT_PUBLIC_SUPABASE_URL &&
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     ) {
-      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(
+        () => controller.abort(),
+        PERSONAL_FEED_TIMEOUT_MS
+      );
       try {
-        const personalPromise = (async (): Promise<SimpleFeedBatch | null> => {
-          try {
-            const supabase = await createClient();
-            const { data: claimsData, error: claimsError } =
-              await supabase.auth.getClaims();
-            const userId =
-              !claimsError && typeof claimsData?.claims?.sub === "string"
-                ? claimsData.claims.sub
-                : null;
-            if (!userId || !isValidUuid(userId)) {
-              return null;
+        const supabase = await createClient();
+        const { data, error } = await supabase
+          .rpc("get_personalized_home_feed", {
+            p_exclude: excludeIds,
+            p_limit: limit,
+          })
+          .abortSignal(controller.signal);
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const hasMore = data.length > limit;
+          const slice = hasMore ? data.slice(0, limit) : data;
+          const isPersonalized = Boolean(slice[0]?.is_personalized);
+          const items: FeedImageItem[] = slice.map((row) => ({
+            id: row.id,
+            cloudinaryPublicId: row.cloudinary_public_id,
+            thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+            width: row.width,
+            height: row.height,
+            title: row.title,
+            description: row.description,
+            categoryId: row.category_id,
+            categoryName: row.category_name,
+            categorySlug: row.category_slug,
+            tags: Array.isArray(row.tags) ? row.tags : [],
+            createdAt: row.created_at,
+            isFeatured: Boolean(row.is_featured),
+            slideCount: row.slide_count,
+          }));
+          return NextResponse.json(
+            { items, hasMore },
+            {
+              status: 200,
+              headers: {
+                "Cache-Control": isPersonalized
+                  ? "private, no-store"
+                  : "no-store",
+              },
             }
-            return await getPersonalizedHomeFeedPage(userId, supabase, {
-              excludeIds,
-              limit,
-            });
-          } catch (personalErr) {
-            console.warn(
-              "Personalized home feed failed, falling back to guest order:",
-              personalErr instanceof Error ? personalErr.message : personalErr
-            );
-            return null;
-          }
-        })();
-
-        const timeoutPromise = new Promise<"timeout">((resolve) => {
-          timeoutId = setTimeout(
-            () => resolve("timeout"),
-            PERSONAL_FEED_TIMEOUT_MS
-          );
-        });
-
-        const outcome = await Promise.race([personalPromise, timeoutPromise]);
-        if (outcome !== "timeout" && outcome !== null) {
-          return NextResponse.json(outcome, {
-            status: 200,
-            headers: { "Cache-Control": "private, no-store" },
-          });
-        }
-        if (outcome === "timeout") {
-          console.warn(
-            `Personalized home feed exceeded ${PERSONAL_FEED_TIMEOUT_MS}ms, falling back to guest order.`
           );
         }
+      } catch (personalErr) {
+        console.warn(
+          "Personalized home feed RPC failed or timed out, falling back to guest order:",
+          personalErr instanceof Error ? personalErr.message : personalErr
+        );
       } finally {
-        if (timeoutId !== undefined) {
-          clearTimeout(timeoutId);
-        }
+        clearTimeout(timeoutId);
       }
     }
 

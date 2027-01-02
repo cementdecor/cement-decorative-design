@@ -5,8 +5,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, Loader2, SearchX, X } from "lucide-react";
 import { DesignCard } from "@/components/DesignCard";
 import { useViewer } from "@/components/ViewerProvider";
-import { DEFAULT_FEED_LIMIT, type FeedImageItem, type FeedPage, type SimpleFeedBatch } from "@/lib/feed";
+import { safeFeedThumbUrl } from "@/lib/admin-helpers";
+import {
+  DEFAULT_FEED_LIMIT,
+  MAX_HOME_EXCLUDE_IDS,
+  type FeedImageItem,
+  type FeedPage,
+  type SimpleFeedBatch,
+} from "@/lib/feed";
 import { normalizeSearchInput } from "@/lib/search";
+import { createClient } from "@/lib/supabase/client";
 
 const SEARCH_DEBOUNCE_MS = 320;
 const INITIAL_AUTO_LOAD_PAGES = 4;
@@ -79,6 +87,55 @@ function syncBrowserSearchUrl(nextQuery: string) {
   if (nextHref !== currentHref) {
     window.history.replaceState({}, "", nextHref);
   }
+}
+
+async function fetchPersonalizedHomeFeedRpc(
+  excludeIds: readonly string[],
+  limit: number,
+  signal?: AbortSignal
+): Promise<(SimpleFeedBatch & { isPersonalized: boolean }) | null> {
+  if (
+    !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  ) {
+    return null;
+  }
+
+  const supabase = createClient();
+  let query = supabase.rpc("get_personalized_home_feed", {
+    p_exclude: excludeIds.slice(0, MAX_HOME_EXCLUDE_IDS),
+    p_limit: limit,
+  });
+  if (signal) {
+    query = query.abortSignal(signal);
+  }
+
+  const { data, error } = await query;
+  if (error || !Array.isArray(data)) {
+    return null;
+  }
+
+  const hasMore = data.length > limit;
+  const slice = hasMore ? data.slice(0, limit) : data;
+  const isPersonalized = Boolean(slice[0]?.is_personalized);
+  const items: FeedImageItem[] = slice.map((row) => ({
+    id: row.id,
+    cloudinaryPublicId: row.cloudinary_public_id,
+    thumbUrl: safeFeedThumbUrl(row.cloudinary_public_id),
+    width: row.width,
+    height: row.height,
+    title: row.title,
+    description: row.description,
+    categoryId: row.category_id,
+    categoryName: row.category_name,
+    categorySlug: row.category_slug,
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    createdAt: row.created_at,
+    isFeatured: Boolean(row.is_featured),
+    slideCount: row.slide_count,
+  }));
+
+  return { items, hasMore, isPersonalized };
 }
 
 export function GalleryFeed({
@@ -231,35 +288,16 @@ export function GalleryFeed({
 
     void (async () => {
       try {
-        const res = await fetch("/api/images", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "home",
-            personal: true,
-            exclude: [],
-            limit: DEFAULT_FEED_LIMIT,
-          }),
-          signal: controller.signal,
-        });
-
-        if (!res.ok) {
-          settled = true;
-          return;
-        }
-        const cacheControl = res.headers.get("Cache-Control") ?? "";
-        if (!cacheControl.toLowerCase().includes("private")) {
-          // Server fell back to guest order (timeout/auth); keep SSR items.
-          settled = true;
-          return;
-        }
-
-        const payload = (await res.json().catch(() => null)) as
-          | SimpleFeedBatch
-          | null;
+        const payload = await fetchPersonalizedHomeFeedRpc(
+          [],
+          DEFAULT_FEED_LIMIT,
+          controller.signal
+        );
         settled = true;
-        const items = payload?.items;
-        if (!Array.isArray(items) || items.length === 0) return;
+        if (!payload || !payload.isPersonalized || payload.items.length === 0) {
+          return;
+        }
+        const items = payload.items;
 
         if (
           controller.signal.aborted ||
@@ -562,7 +600,7 @@ export function GalleryFeed({
           homeOrderModeRef.current === "personal" && userIdRef.current
         );
 
-        let res: Response;
+        let payload: (SimpleFeedBatch & { error?: string }) | null = null;
         if (wantPersonal) {
           const personalController = new AbortController();
           const onParentAbort = () => personalController.abort();
@@ -574,39 +612,30 @@ export function GalleryFeed({
             PERSONAL_FEED_TIMEOUT_MS
           );
           try {
-            res = await fetch("/api/images", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                mode: "home",
-                personal: true,
-                exclude: excludeList,
-                limit: DEFAULT_FEED_LIMIT,
-              }),
-              signal: personalController.signal,
-            });
-          } catch (personalErr) {
-            if (controller.signal.aborted) {
-              throw personalErr;
+            const rpcResult = await fetchPersonalizedHomeFeedRpc(
+              excludeList,
+              DEFAULT_FEED_LIMIT,
+              personalController.signal
+            );
+            if (rpcResult) {
+              payload = {
+                items: rpcResult.items,
+                hasMore: rpcResult.hasMore,
+              };
             }
-            // Fall back to guest order if the personalized request times out or fails.
-            res = await fetch("/api/images", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                mode: "home",
-                personal: false,
-                exclude: excludeList,
-                limit: DEFAULT_FEED_LIMIT,
-              }),
-              signal: controller.signal,
-            });
+          } catch {
+            // Fall back to guest /api/images shortcut if RPC times out or fails.
           } finally {
             clearTimeout(timeoutId);
             controller.signal.removeEventListener("abort", onParentAbort);
           }
-        } else {
-          res = await fetch("/api/images", {
+          if (controller.signal.aborted) {
+            return;
+          }
+        }
+
+        if (!payload) {
+          const res = await fetch("/api/images", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -617,14 +646,13 @@ export function GalleryFeed({
             }),
             signal: controller.signal,
           });
-        }
+          payload = (await res.json().catch(() => null)) as
+            | (SimpleFeedBatch & { error?: string })
+            | null;
 
-        const payload = (await res.json().catch(() => null)) as
-          | (SimpleFeedBatch & { error?: string })
-          | null;
-
-        if (!res.ok) {
-          throw new Error(payload?.error || "Could not load more designs.");
+          if (!res.ok) {
+            throw new Error(payload?.error || "Could not load more designs.");
+          }
         }
 
         if (seq !== requestSeqRef.current) return;
